@@ -541,6 +541,9 @@ for (const mobile of [false, true])
     await expect(page.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.getByRole("button", { name: "Retry", exact: true }).click();
+    await expect
+      .poll(() => page.evaluate(() => window.__auditState.posts.length))
+      .toBe(2);
     await expect(page.getByText("Partial synthetic answer", { exact: true })).toBeVisible();
     const state = await page.evaluate(() => window.__auditState);
     expect(state.posts).toHaveLength(2);

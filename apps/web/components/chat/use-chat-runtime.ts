@@ -1188,6 +1188,7 @@ export function useChatRuntime({
       }
       const controller = new AbortController();
       readerFileUpload.current = controller;
+      setError(null);
       setIsRunning(true);
       try {
         const saved = await uploadFile(file, controller.signal);
@@ -1195,12 +1196,19 @@ export function useChatRuntime({
         await run(text, [saved]);
       } catch (failure) {
         if (!lifetime.current?.signal.aborted && !controller.signal.aborted) {
-          setError(failureFrom(failure, "upload").message);
+          const uploadError = failureFrom(failure, "upload").message;
           if (!runtime.thread.composer.getState().text.trim())
             runtime.thread.composer.setText(text);
-          // Keep the image available for a deliberate Send after an upload failure.
-          if (runtime.thread.composer.getState().attachments.length < 4)
-            await runtime.thread.composer.addAttachment(file).catch(() => undefined);
+          // The retained attachment owns its upload error and Retry action.
+          // Only show a composer error if we cannot retain the file at all.
+          if (runtime.thread.composer.getState().attachments.length < 4) {
+            try {
+              await runtime.thread.composer.addAttachment(file);
+            } catch {
+              if (!controller.signal.aborted && !lifetime.current?.signal.aborted)
+                setError(uploadError);
+            }
+          } else setError(uploadError);
         }
       } finally {
         readerFileUpload.current = null;

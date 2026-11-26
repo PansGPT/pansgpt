@@ -952,7 +952,8 @@ test("legacy snip actions preview real pixels, preserve drafts, and send an owne
   await expect(
     page.getByRole("button", { name: "Preview Snippet.png", exact: true })
   ).toBeVisible();
-  expect(state.posts).toHaveLength(0);
+  await expect.poll(() => state.posts.filter((item) => item.endpoint === "snip").length).toBe(1);
+  expect(state.posts.filter((item) => item.endpoint === "stream")).toHaveLength(0);
   await page.getByRole("button", { name: "Open study chat", exact: true }).click();
   await page.getByRole("button", { name: "Open study chat", exact: true }).click();
   await expect(
@@ -1024,6 +1025,8 @@ test("failed snip Ask AI keeps the image and draft with its error above the inpu
   );
   expect(state.posts.filter((item) => item.endpoint === "stream")).toHaveLength(0);
   state.failSnip = false;
+  await page.getByRole("button", { name: "Retry upload", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Send message", exact: true })).toBeEnabled();
   await page.getByRole("button", { name: "Send message", exact: true }).click();
   await expect.poll(() => state.posts.filter((item) => item.endpoint === "stream").length).toBe(1);
 });
@@ -1042,6 +1045,8 @@ test("a failed snip Ask AI restores its question when the composer was empty", a
     page.getByRole("button", { name: "Preview Snippet.png", exact: true })
   ).toBeVisible();
   state.failSnip = false;
+  await page.getByRole("button", { name: "Retry upload", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Send message", exact: true })).toBeEnabled();
   await page.getByRole("button", { name: "Send message", exact: true }).click();
   await expect.poll(() => state.posts.filter((item) => item.endpoint === "stream").length).toBe(1);
   expect(state.posts.find((item) => item.endpoint === "stream").message).toBe(
@@ -1232,6 +1237,9 @@ test("account changes clear the prior document chat and selection", async ({ pag
   await expect(
     page.getByRole("button", { name: "Preview Snippet.png", exact: true })
   ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Send message", exact: true })).toBeEnabled();
+  const priorPosts = structuredClone(state.posts);
+  expect(priorPosts.filter((item) => item.endpoint === "stream")).toHaveLength(0);
   await page.evaluate(() =>
     window.__changePreviewAccount({ id: "00000000-0000-4000-8000-000000000009" })
   );
@@ -1244,7 +1252,7 @@ test("account changes clear the prior document chat and selection", async ({ pag
   await expect(page.getByRole("button", { name: "Preview Snippet.png", exact: true })).toHaveCount(
     0
   );
-  expect(state.posts).toHaveLength(0);
+  expect(state.posts).toEqual(priorPosts);
 });
 
 test("PDF copies reuse disk bytes, refresh revisions and never bypass revoked access", async ({

@@ -2249,9 +2249,12 @@ test("mobile Home sheet retains draft and attachments, streams, cancels and rese
   await expect(
     sheet.getByRole("group", { name: "Document attachment synthetic-sheet-note.txt", exact: true })
   ).toBeVisible();
-  // Unsent chats retain the intentionally empty header. Remove the local draft
-  // attachment through its own action, then verify New chat after the first reply.
-  await expect(sheet.getByRole("button", { name: "New chat", exact: true })).toHaveCount(0);
+  // Composer-time uploads create an owned session before Send. Its header can
+  // already offer New chat while the unsent draft remains private and intact.
+  await expect(sheet.getByRole("button", { name: "New chat", exact: true })).toBeVisible();
+  expect(
+    await page.evaluate(() => window.__calls.filter((call) => call.url.endsWith("/stream")).length)
+  ).toBe(0);
   await sheet.getByRole("button", { name: "Remove synthetic-sheet-note.txt", exact: true }).click();
   await input.fill("");
   await expect(
@@ -2526,8 +2529,18 @@ test("Home plus selects local attachments instead of opening search", async ({ p
   await expect(page.getByRole("dialog", { name: "Search conversations", exact: true })).toHaveCount(
     0
   );
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          window.__calls.filter(
+            (call) => call.method === "POST" && call.url.endsWith("/attachments")
+          ).length
+      )
+    )
+    .toBe(1);
   expect(
-    await page.evaluate(() => window.__calls.filter((call) => call.method === "POST").length)
+    await page.evaluate(() => window.__calls.filter((call) => call.url.endsWith("/stream")).length)
   ).toBe(0);
   await sheet
     .getByLabel("Study question", { exact: true })
@@ -3227,9 +3240,15 @@ for (const mobile of [false, true]) {
             start(controller) {
               controller.enqueue(
                 encoder.encode(
-                  'event: text_chunk\ndata: {"token":"Synthetic partial recovery."}\n\nevent: recovery\ndata: {"state":"retrying","attempt":1,"retry_after_ms":1500}\n\n'
+                  'event: public_progress\ndata: {"source":"model","code":"writing_response","label":"Preparing your study response"}\n\nevent: recovery\ndata: {"state":"retrying","attempt":1,"retry_after_ms":1500}\n\n'
                 )
               );
+              window.__resumeRecovery = () =>
+                controller.enqueue(
+                  encoder.encode(
+                    'event: text_chunk\ndata: {"token":"Synthetic partial recovery."}\n\n'
+                  )
+                );
               window.__finishRecovery = () => {
                 controller.enqueue(encoder.encode(body));
                 controller.close();
@@ -3242,9 +3261,13 @@ for (const mobile of [false, true]) {
     });
     await page.getByLabel("Study question").fill("Synthetic temporary failure");
     await page.getByRole("button", { name: "Send message", exact: true }).click();
-    await expect(page.locator(".study-chat-live-status .t-think")).toContainText("Trying again");
+    await expect(page.locator(".study-chat-live-status .t-think")).toContainText(
+      "Preparing your study response"
+    );
     await expect(page.locator(".study-chat-live-status")).toHaveCount(1);
     await expect(page.locator(".study-chat-live-status .t-matrix")).toBeVisible();
+    await expect(page.locator(".study-chat-wait-hint")).toHaveCount(0);
+    await page.evaluate(() => window.__resumeRecovery());
     await expect(page.getByText("Synthetic partial recovery.", { exact: true })).toBeVisible();
     await expect(page.locator(".study-chat-notice-banner, .study-chat-error-row")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);

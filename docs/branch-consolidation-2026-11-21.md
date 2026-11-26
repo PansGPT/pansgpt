@@ -58,6 +58,28 @@ to its welcome surface. Both the full auth journey and the existing chat welcome
 regression assert focus and Backspace removal without sending an inference.
 The focused local Chrome case passed (27.3 seconds), and scoped ESLint passed.
 
+The full combined browser gate then identified nine failing cases. Composer-time
+uploads now legitimately create sessions and upload snips before Send; the
+affected assertions instead enforce no inference before Send and no new posts
+or retained private drafts across an account change. A persisted Retry check now
+waits for its actual second inference request rather than finding old answer
+text. Failover fixtures preserve the approved public task heading instead of
+requiring the removed "Trying again" heading.
+
+A failed direct snip upload also duplicated its notice: the reader reported the
+failure globally while retaining an attachment with its own error and Retry.
+The retained attachment now owns upload failure feedback. A composer error is
+reserved for failure to retain the file. Recovery cases explicitly retry the
+upload and wait for it to become sendable; they do not bypass an incomplete
+attachment. All 10 targeted Chrome browser cases passed in 5.8 minutes, including
+desktop/mobile recovery, upload-before-Send, snip retry and account switching.
+The final exact-commit GitHub pipeline remains required before main advances.
+
+On 26 November the interrupted consolidation resumed on the same branch and
+commit, with only these five expected corrective files modified. Saved test
+results were checked before committing the remaining correction; no source
+branch or uncommitted work was discarded.
+
 Hosted worker, provider availability, native-device and student release gates
 remain open. Repository consolidation does not certify these integrations.
 
