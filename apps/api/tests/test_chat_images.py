@@ -469,6 +469,34 @@ async def test_unverified_vision_providers_are_never_dispatched(
     openrouter.assert_not_awaited()
 
 
+@pytest.mark.parametrize("fallbacks", [0, 1, 2])
+async def test_vision_tries_groq_then_google_then_openrouter(
+    monkeypatch: pytest.MonkeyPatch, fallbacks: int
+) -> None:
+    engine = vision.VisionAnalysisEngine()
+    engine.gemini_key = engine.groq_key = engine.openrouter_key = "unit-vision"
+    candidates = ("groq_vision", "google_vision", "openrouter_vision")
+    attempts: list[str] = []
+
+    def transport(name: str):
+        async def call(*args: object) -> str:
+            attempts.append(name)
+            if len(attempts) <= fallbacks:
+                raise RuntimeError("Vision provider unavailable")
+            return "Sample B"
+
+        return call
+
+    for candidate in candidates:
+        monkeypatch.setattr(engine, f"_call_{candidate}", transport(candidate))
+    result = await engine.analyze(
+        "data:image/png;base64," + base64.b64encode(png()).decode(), "Read label", "owner"
+    )
+
+    assert result["status"] == "success"
+    assert attempts == list(candidates[: fallbacks + 1])
+
+
 def test_image_orientation_is_applied_before_metadata_is_removed() -> None:
     image = Image.new("RGB", (80, 40), "white")
     exif = Image.Exif()
@@ -533,8 +561,8 @@ async def test_cancelled_vision_does_not_try_another_provider(
         return ""
 
     fallback = AsyncMock(return_value="Should not run")
-    monkeypatch.setattr(engine, "_call_google_vision", hang)
-    monkeypatch.setattr(engine, "_call_groq_vision", fallback)
+    monkeypatch.setattr(engine, "_call_groq_vision", hang)
+    monkeypatch.setattr(engine, "_call_google_vision", fallback)
     task = asyncio.create_task(
         engine.analyze(
             "data:image/png;base64," + base64.b64encode(png()).decode(), "Explain", "owner"

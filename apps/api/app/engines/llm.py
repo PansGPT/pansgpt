@@ -1,7 +1,7 @@
 # ==============================================================================
 # PansGPT 2.0 Multi-Tier Resilient LLM Engine (Phase 6)
-# Primary: Google AI Studio Gemma 4 (31B & 26B)
-# Fast Fallback: Groq (llama-3.3-70b-versatile & qwen3.8-27b)
+# Primary: Groq (GPT-OSS 120B and Qwen 3.8 27B)
+# Fallback: Google AI Studio Gemma 4 (31B and 26B)
 # Safety Net: OpenRouter (Nemotron 3 Ultra & Super)
 # ==============================================================================
 import asyncio
@@ -75,9 +75,8 @@ MAX_HISTORY_TOKENS_OPENROUTER = 24000  # Leverages OpenRouter Nemotron 1M contex
 class MultiTierLlmEngine:
     """
     Orchestrates resilient multi-tier LLM inference with transparent failover:
-    Tier 1:  Google AI Studio Gemma 4 31B (gemma-4-31b-it)
-    Tier 1b: Google AI Studio Gemma 4 26B MoE (gemma-4-26b-a4b-it)
-    Tier 2:  Groq (openai/gpt-oss-120b or qwen/qwen3.6-27b)
+    Tier 1:  Groq (openai/gpt-oss-120b, then qwen/qwen3.8-27b)
+    Tier 2:  Google AI Studio Gemma 4 (gemma-4-31b-it, then gemma-4-26b-a4b-it)
     Tier 3:  OpenRouter (nvidia/nemotron-3-ultra-550b-a55b:free)
     """
 
@@ -624,9 +623,22 @@ class MultiTierLlmEngine:
         generation_started = time.monotonic()
         capacity_waited = 0.0
         collected_tokens: list[str] = []
-        active_provider = "groq" if fast_path else "google"
-        active_model = self.groq_model if fast_path else self.primary_model
+        active_provider = "groq"
+        active_model = self.groq_model
         generation_successful = False
+        openrouter_models = (settings.OPENROUTER_FAST_MODEL, self.openrouter_model)
+        if not fast_path:
+            openrouter_models = openrouter_models[::-1]
+        candidates = [
+            ("groq", self.groq_model, self.groq_key, MAX_HISTORY_TOKENS_GROQ),
+            ("groq", self.groq_secondary_model, self.groq_key, MAX_HISTORY_TOKENS_GROQ),
+            ("google", self.primary_model, self.gemini_key, MAX_HISTORY_TOKENS_GOOGLE),
+            ("google", self.secondary_model, self.gemini_key, MAX_HISTORY_TOKENS_GOOGLE),
+            *(
+                ("openrouter", model, self.openrouter_key, MAX_HISTORY_TOKENS_OPENROUTER)
+                for model in openrouter_models
+            ),
+        ]
 
         agent_tool_messages: list[dict[str, Any]] = []
         deck_sources = merge_presentation_sources(presentation_sources or [], "", None)
@@ -732,44 +744,6 @@ class MultiTierLlmEngine:
                         yield "text_chunk", {"delta": visible, "token": visible}, active_provider
                     text_gen = None
 
-            if fast_path:
-                candidates = [
-                    ("groq", self.groq_model, self.groq_key, MAX_HISTORY_TOKENS_GROQ),
-                    ("groq", self.groq_secondary_model, self.groq_key, MAX_HISTORY_TOKENS_GROQ),
-                    ("google", self.primary_model, self.gemini_key, MAX_HISTORY_TOKENS_GOOGLE),
-                    ("google", self.secondary_model, self.gemini_key, MAX_HISTORY_TOKENS_GOOGLE),
-                    (
-                        "openrouter",
-                        settings.OPENROUTER_FAST_MODEL,
-                        self.openrouter_key,
-                        MAX_HISTORY_TOKENS_OPENROUTER,
-                    ),
-                    (
-                        "openrouter",
-                        self.openrouter_model,
-                        self.openrouter_key,
-                        MAX_HISTORY_TOKENS_OPENROUTER,
-                    ),
-                ]
-            else:
-                candidates = [
-                    ("google", self.primary_model, self.gemini_key, MAX_HISTORY_TOKENS_GOOGLE),
-                    ("google", self.secondary_model, self.gemini_key, MAX_HISTORY_TOKENS_GOOGLE),
-                    ("groq", self.groq_model, self.groq_key, MAX_HISTORY_TOKENS_GROQ),
-                    ("groq", self.groq_secondary_model, self.groq_key, MAX_HISTORY_TOKENS_GROQ),
-                    (
-                        "openrouter",
-                        self.openrouter_model,
-                        self.openrouter_key,
-                        MAX_HISTORY_TOKENS_OPENROUTER,
-                    ),
-                    (
-                        "openrouter",
-                        settings.OPENROUTER_FAST_MODEL,
-                        self.openrouter_key,
-                        MAX_HISTORY_TOKENS_OPENROUTER,
-                    ),
-                ]
             failed_attempts = 0
             capacity_attempt = 0
             while True:

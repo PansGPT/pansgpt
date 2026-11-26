@@ -392,7 +392,7 @@ It targets **students**, **lecturers**, and **university administrators** at mul
 - **Section 3: Auth** — Authentication and authorisation system design. Supabase Auth, JWT strategy, role enforcement (student / lecturer / university_admin / super_admin), per-client API keys, session management, and RLS policy design principles.
 - **Section 4: Database Design** — Full Postgres schema: all 25+ tables, indexes, enums, foreign key constraints, HNSW vector index, soft-delete strategy, RLS patterns, ER diagram, and core stored procedures / triggers.
 - **Section 5: Pricing / Business Model** _(Pending co-founder alignment — see [`credits_pricing_architecture.md`](credits_pricing_architecture.md))_ — Credit-based monetisation model. Defines credit packages, per-action pricing, Paystack/Flutterwave payment integration, unit economics, gross margin calculations, and the database objects that power the credit engine (`user_credits`, `credit_ledger`, `credit_pricing`, `credit_purchases`).
-- **Section 6: AI & LLM Engine** — The brain of PansGPT. Covers study-first embedded AI across surfaces, warm/helpful pedagogical personality, place-of-call adaptation, provider topology (Google AI Studio primary, Groq fast fallback, OpenRouter safety fallback), intent routing and multi-turn agentic tool loop, core tools (RAG, Web Scraper/Tavily, Vision) and specialized skills (DOCX, Markdown, PDF, PPTX generation, graphing, flashcards, mnemonics), streaming SSE, policy guard, and Zero Data Retention compliance.
+- **Section 6: AI & LLM Engine** — Covers study-first AI, conversational personality, provider priority (eligible Groq, Google AI Studio, then eligible OpenRouter), intent routing, multi-turn tool use, study artifacts, SSE streaming, policy enforcement and provider privacy.
 - **Section 7: Document Library** — How university documents (PDFs, slides) are uploaded, stored, processed, and searched. Covers the ingestion pipeline (upload → Cloudflare R2 → text extraction → chunking → embedding → HNSW index), worker concurrency, re-embedding, document metadata, and admin-only upload access controls.
 - **Section 8: Chat System** — End-to-end design of the AI chat feature. Covers session management, the tree/branch message model (parent_message_id, regenerations, edits), SSE streaming to client, context window management, chat title auto-generation, session search, and the credit deduction hook per message turn.
 - **Home Page (Student Dashboard)** — The central study landing surface. Covers the 5-pillar top navigation (Home, Documents, Chat, Quiz, Notes), the omni-recent polymorphic activity carousel (Document, Note, AI Chat, Quiz), the unified daily timetable and custom study tasks list with urgency indicators (Today, Tomorrow, Date), and the bottom floating action bar (Search, Ask AI pill, Quick compose).
@@ -834,7 +834,7 @@ GEMINI_API_KEY=YOUR_GOOGLE_AI_STUDIO_API_KEY
 GEMINI_PRIMARY_MODEL=gemma-4-31b-it
 GEMINI_EMBEDDING_MODEL=gemini-embedding-2  # [EMBED FIX]
 GROQ_API_KEY=YOUR_GROQ_API_KEY
-GROQ_FALLBACK_MODEL=llama-3.3-70b-versatile
+GROQ_FALLBACK_MODEL=openai/gpt-oss-120b
 OPENROUTER_API_KEY=YOUR_OPENROUTER_API_KEY
 TAVILY_API_KEY=YOUR_TAVILY_API_KEY
 
@@ -1387,8 +1387,8 @@ Auth
 
 
 LLM Engine (Tiered Failover, All Free Tier)
-├── llama-3.3-70b-versatile              (Groq)
-├── qwen/qwen3.6-27b                 (Groq)
+├── openai/gpt-oss-120b              (Groq text)
+├── qwen/qwen3.8-27b                 (Groq vision and text)
 ├── whisper-large-v3-turbo           (Groq)
 ├── whisper-large-v3                 (Groq)
 ├── gemma-4-31b-it                   (Google AI Studio)
@@ -1563,7 +1563,7 @@ flowchart TD
     end
 
     ModelTier{"4. LLM Routing\n(Tiered Failover)"}
-    Primary["Primary (e.g., llama-3.3-70b-versatile)"]
+    Primary["Primary (e.g., openai/gpt-oss-120b)"]
     Secondary["Secondary Fallback"]
     Tertiary["Tertiary Fallback"]
     Quaternary["Quaternary Fallback"]
@@ -3040,26 +3040,26 @@ graph TD
 
 ### 6.5 Provider Topology & Model Inventory
 
-Google AI Studio serves as the **primary tier**, Groq provides **ultra-fast inference and audio**, and OpenRouter provides **deep reasoning and safety fallback**.
+Groq is the first eligible provider for chat and image analysis. Google AI Studio is the first fallback and provides embeddings. OpenRouter is the final eligible fallback.
 
 #### 6.5.1 Model Inventory Roster
 
-| Model ID                                             | Provider         | Type       | Modality         | Context    | Latency        | Reasoning Support         | Tool Calling Support          | Role                                             |
-| ---------------------------------------------------- | ---------------- | ---------- | ---------------- | ---------- | -------------- | ------------------------- | ----------------------------- | ------------------------------------------------ |
-| `gemma-4-31b-it`                                     | Google AI Studio | Dense 31B  | Text + Image     | 256K       | ~1.5s – 2.5s   | Yes (Native Thinking)     | Yes (Native Function Calling) | **Primary Chat & Deep Study**                    |
-| `gemma-4-26b-a4b-it`                                 | Google AI Studio | MoE (A4B)  | Text + Image     | 256K       | ~800ms – 1.5s  | Yes (Native Thinking)     | Yes (Native Function Calling) | **Primary Fast Chat & OCR**                      |
-| `gemini-embedding-2`                                 | Google AI Studio | Embedding  | Text             | 8K (1536d) | ~50ms – 150ms  | N/A                       | N/A                           | **Vector Embeddings (HNSW)**                     | <!-- [DIM 1536] --> |
-| `openai/gpt-oss-120b`                                | Groq             | MoE 120B   | Text-only        | 128K       | ~300ms – 600ms | Yes (Configurable CoT)    | Yes (Native Function Calling) | Optional catalog entry; not the default fallback |
-| `qwen/qwen3.6-27b`                                   | Groq             | Dense 27B  | Text + Image     | 128K       | ~250ms – 500ms | Yes (Thinking Mode)       | Yes (Native Function Calling) | **Fast Multimodal Fallback**                     |
-| `whisper-large-v3-turbo`                             | Groq             | STT        | Audio-only       | ~25s chunk | ~200ms – 400ms | N/A                       | N/A                           | **Voice Input (Primary)**                        |
-| `whisper-large-v3`                                   | Groq             | STT        | Audio-only       | ~25s chunk | ~400ms – 800ms | N/A                       | N/A                           | **Voice Input (Fallback)**                       |
-| `nvidia/nemotron-3-ultra-550b-a55b:free`             | OpenRouter       | MoE 550B   | Text-only        | 1M         | ~1.5s – 3.0s   | Yes (Controllable Budget) | Yes (OpenAI-compatible)       | **Complex Reasoning Fallback**                   |
-| `nvidia/nemotron-3-super-120b-a12b:free`             | OpenRouter       | MoE 120B   | Text-only        | 1M         | ~600ms – 1.2s  | Yes (Controllable Budget) | Yes (OpenAI-compatible)       | **General Fallback**                             |
-| `nvidia/nemotron-3-nano-30b-a3b:free`                | OpenRouter       | MoE 30B    | Text-only        | 128K       | ~200ms – 500ms | Yes (Controllable Budget) | Yes (OpenAI-compatible)       | **Small Task Fallback**                          |
-| `nvidia/nemotron-nano-12b-v2-vl:free`                | OpenRouter       | Vision 12B | Text+Image+Video | 128K       | ~400ms – 800ms | Yes (Visual Reasoning)    | Yes (Tool Calling)            | **Vision Fallback**                              |
-| `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` | OpenRouter       | Omni 30B   | Text+Image+Audio | 128K       | ~500ms – 1.0s  | Yes (Omni Reasoning)      | Yes (Multimodal Tools)        | **Omni Fallback**                                |
+| Model ID                                             | Provider         | Type       | Modality         | Context    | Latency           | Reasoning Support         | Tool Calling Support          | Role                                         |
+| ---------------------------------------------------- | ---------------- | ---------- | ---------------- | ---------- | ----------------- | ------------------------- | ----------------------------- | -------------------------------------------- |
+| `gemma-4-31b-it`                                     | Google AI Studio | Dense 31B  | Text + Image     | 256K       | ~1.5s – 2.5s      | Yes (Native Thinking)     | Yes (Native Function Calling) | **Chat fallback**                            |
+| `gemma-4-26b-a4b-it`                                 | Google AI Studio | MoE (A4B)  | Text + Image     | 256K       | ~800ms – 1.5s     | Yes (Native Thinking)     | Yes (Native Function Calling) | **Chat and vision fallback**                 |
+| `gemini-embedding-2`                                 | Google AI Studio | Embedding  | Text             | 8K (1536d) | ~50ms – 150ms     | N/A                       | N/A                           | **Vector Embeddings (HNSW)**                 | <!-- [DIM 1536] --> |
+| `openai/gpt-oss-120b`                                | Groq             | MoE 120B   | Text-only        | 131,072    | Account dependent | Yes (Configurable CoT)    | Yes (Native Function Calling) | **First text model**                         |
+| `qwen/qwen3.8-27b`                                   | Groq             | 27B        | Text + Image     | 131,072    | Account dependent | Yes (Thinking Mode)       | Yes (Native Function Calling) | **First vision model and second text model** |
+| `whisper-large-v3-turbo`                             | Groq             | STT        | Audio-only       | ~25s chunk | ~200ms – 400ms    | N/A                       | N/A                           | **Voice Input (Primary)**                    |
+| `whisper-large-v3`                                   | Groq             | STT        | Audio-only       | ~25s chunk | ~400ms – 800ms    | N/A                       | N/A                           | **Voice Input (Fallback)**                   |
+| `nvidia/nemotron-3-ultra-550b-a55b:free`             | OpenRouter       | MoE 550B   | Text-only        | 1M         | ~1.5s – 3.0s      | Yes (Controllable Budget) | Yes (OpenAI-compatible)       | **Complex Reasoning Fallback**               |
+| `nvidia/nemotron-3-super-120b-a12b:free`             | OpenRouter       | MoE 120B   | Text-only        | 1M         | ~600ms – 1.2s     | Yes (Controllable Budget) | Yes (OpenAI-compatible)       | **General Fallback**                         |
+| `nvidia/nemotron-3-nano-30b-a3b:free`                | OpenRouter       | MoE 30B    | Text-only        | 128K       | ~200ms – 500ms    | Yes (Controllable Budget) | Yes (OpenAI-compatible)       | **Small Task Fallback**                      |
+| `nvidia/nemotron-nano-12b-v2-vl:free`                | OpenRouter       | Vision 12B | Text+Image+Video | 128K       | ~400ms – 800ms    | Yes (Visual Reasoning)    | Yes (Tool Calling)            | **Vision Fallback**                          |
+| `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` | OpenRouter       | Omni 30B   | Text+Image+Audio | 128K       | ~500ms – 1.0s     | Yes (Omni Reasoning)      | Yes (Multimodal Tools)        | **Omni Fallback**                            |
 
-#### 6.5.2 Model Rate Limits & Quotas (Free Tier)
+#### 6.5.2 Historical Rate Limit Estimates
 
 **Google AI Studio**
 
@@ -3123,8 +3123,8 @@ VISION_EXTRACTION_CASCADE = [
 ### 6.6 Failover Chain & Structured Output Resilience
 
 1. **Unified High-Quality Reasoning Topology (No "Fast Mode")**:
-   - Primary: Google AI Studio (`gemma-4-31b-it` / `gemma-4-26b-a4b-it`)
-   - Secondary (on 429 / 503 / timeout): Groq (`llama-3.3-70b-versatile` / `qwen/qwen3.8-27b`)
+   - Primary: Eligible Groq (`openai/gpt-oss-120b` then `qwen/qwen3.8-27b` for text, Qwen first for vision).
+   - Secondary: Google AI Studio (`gemma-4-31b-it` / `gemma-4-26b-a4b-it`).
    - Tertiary (safety net): OpenRouter (`nvidia/nemotron-3-ultra-550b-a55b:free` / `nvidia/nemotron-3-super-120b-a12b:free`)
    - _Note_: The platform operates on a single unified high-quality reasoning pipeline. There is no degraded "fast mode" toggle.
 2. **Structured Output Resilience (Tagged XML & Schema Fallbacks)**:
@@ -3147,7 +3147,7 @@ VISION_EXTRACTION_CASCADE = [
 
 1. **Server-Sent Events (SSE)**: Emits typed events (`event: text_chunk`, `event: tool_start`, `event: tool_end`, `event: artifact_ready`, `event: done`).
 2. **Fire-and-Forget Telemetry**: Async background worker records token usage, model ID, latency, and failovers into `public.ai_telemetry`.
-3. **Failover Resilience**: Seamlessly catches HTTP 429/503 from Google AI Studio and falls back to Groq / OpenRouter without interrupting the user's workflow.
+3. **Failover Resilience**: Provider errors before visible answer text can advance to the next eligible model. Stream errors after visible text preserve the partial answer and follow the recovery contract.
 
 ---
 
@@ -7246,7 +7246,7 @@ flowchart TB
 - Invitations grant lecturer roles and increment use counts in one locked, idempotent redemption transaction; profile setup cannot change established tenancy. Expired soft deletes use daily database scheduling and a durable R2 cleanup queue; full DSAR workflows remain in phase 24.
 - CI must run actual web lint scope, TS, Python lint/format/annotations, offline pytest, web/desktop regressions, the production build, and disposable Supabase migration/RLS/RPC/type-contract gates. Generated type artifacts and deployment/native evidence remain required before certification. See the remediation record for exact evidence and outstanding checks.
 
-Provider catalog quota/latency figures above are historical planning estimates, not verified account limits. Active chat fallback defaults to Groq `llama-3.3-70b-versatile` as required by AGENTS.md; the secondary/vision route uses `qwen/qwen3.8-27b`. Verify models and actual free-account limits before activation; privacy attestations remain false.
+Provider catalog quota and latency figures are historical planning estimates. Chat prefers Groq `openai/gpt-oss-120b` and `qwen/qwen3.8-27b` when eligible, with Qwen first for images. Confirm actual account limits and hosted provider attestations before activation.
 
 > **2026-10-27 quiz performance update:** User requested removal of the second AI review. Generation uses one model pass per batch, bounded provider failover/cooldown, two concurrent batches and bulk writes. Main worker launch is `python -m workers.runner` (immediate notification plus durable fallback). Eligible question-bank reuse avoids AI calls and creates globally bounded, hidden background replenishment; source eligibility is rechecked locally. Untimed attempts can start after the first batch, while timers and submission wait for the full set. See [implementation and verification](quiz-performance-2026-10-27.md).
 

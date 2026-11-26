@@ -79,44 +79,47 @@ def test_clinical_system_prompt_builder():
 # 2. Multi-Tier LLM Engine Failover Unit Test
 # ------------------------------------------------------------------------------
 @pytest.mark.asyncio
-async def test_multi_tier_llm_failover_mechanism():
-    """Verify that authentic HTTP 429 quota exhaustion on Tier 1 (Gemma)
-    triggers graceful cascading failover to Tier 2 (Groq)."""
+async def test_multi_tier_llm_falls_back_from_both_groq_models_to_google():
     engine = MultiTierLlmEngine()
     engine.gemini_key = "AIzaSyD_SimulatedLiveKeyGoogle429"
     engine.groq_key = "gsk_SimulatedLiveKeyGroq"
 
-    quota_exhaustion_err = APIError(
-        429,
-        "Resource has been exhausted (check quota for generateContent).",
-    )
+    attempts = []
 
-    async def mock_groq_turn(messages, tools):
-        async def _groq_stream():
-            for chunk in ["Groq ", "cascading ", "failover ", "active."]:
-                yield chunk
+    async def mock_groq_turn(messages, tools, *, model_name=None):
+        attempts.append(("groq", model_name or engine.groq_model))
+        raise httpx.HTTPStatusError(
+            "Rate limited",
+            request=httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions"),
+            response=httpx.Response(429),
+        )
 
-        return [], _groq_stream()
+    async def mock_gemma_turn(model, messages, tools):
+        attempts.append(("google", model))
 
-    with patch.object(engine, "_call_gemma_turn", side_effect=quota_exhaustion_err) as mock_gemma:
-        with patch.object(engine, "_call_groq_turn", side_effect=mock_groq_turn) as mock_groq:
-            tokens = []
-            providers = []
+        async def stream():
+            yield "Gemma answered."
+
+        return [], stream()
+
+    with (
+        patch.object(engine, "_call_groq_turn", side_effect=mock_groq_turn),
+        patch.object(engine, "_call_gemma_turn", side_effect=mock_gemma_turn),
+    ):
+        response = [
+            (token, provider)
             async for token, provider in engine.stream_chat(
                 system_prompt="You are a pharmacology tutor.",
                 user_message="Explain mechanism of action of ampicillin.",
-            ):
-                tokens.append(token)
-                providers.append(provider)
+            )
+        ]
 
-            # Both primary Gemma 31B and secondary Gemma 26B must have been attempted and failed with 429
-            assert mock_gemma.call_count == 2
-            # Failover must have routed to Tier 2 Groq
-            assert mock_groq.call_count == 1
-            # Emitted tokens must originate from Groq
-            assert len(tokens) > 0
-            assert all(p == "groq" for p in providers)
-            assert "".join(tokens) == "Groq cascading failover active."
+    assert attempts == [
+        ("groq", engine.groq_model),
+        ("groq", engine.groq_secondary_model),
+        ("google", engine.primary_model),
+    ]
+    assert response == [("Gemma answered.", "google")]
 
 
 @pytest.mark.asyncio
@@ -124,7 +127,7 @@ async def test_multi_tier_llm_failover_cascades_to_openrouter_on_double_429():
     async def fallback():
         yield "OpenRouter emergency safety net response."
 
-    """Verify cascading failover from Gemma (429) -> Groq (429) -> OpenRouter Tier 3."""
+    # OpenRouter is the final tier when both Groq and Google return 429.
     engine = MultiTierLlmEngine()
     engine.gemini_key = "AIzaSyD_SimulatedLiveKeyGoogle429"
     engine.groq_key = "gsk_SimulatedLiveKeyGroq429"

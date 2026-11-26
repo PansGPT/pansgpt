@@ -365,7 +365,7 @@ async def test_private_stream_can_still_be_stopped(engine, monkeypatch):
     assert closed.is_set() and transport.await_count == 1
 
 
-async def test_google_private_failures_can_reach_groq(engine, monkeypatch):
+async def test_groq_private_failures_can_reach_google(engine, monkeypatch):
     engine.groq_key = "live-synthetic-fixture"
     attempted = []
 
@@ -373,15 +373,15 @@ async def test_google_private_failures_can_reach_groq(engine, monkeypatch):
         yield ""
         raise unavailable()
 
-    async def google(model, *args):
-        attempted.append(model)
+    async def groq(*args, model_name=None):
+        attempted.append(model_name or engine.groq_model)
         return [], broken()
 
     fallback = AsyncMock(return_value=([], answer()))
-    monkeypatch.setattr(engine, "_call_gemma_turn", google)
-    monkeypatch.setattr(engine, "_call_groq_turn", fallback)
+    monkeypatch.setattr(engine, "_call_groq_turn", groq)
+    monkeypatch.setattr(engine, "_call_gemma_turn", fallback)
     events = await collect(engine, enable_tools=False)
-    assert attempted == [engine.primary_model, engine.secondary_model]
+    assert attempted == [engine.groq_model, engine.groq_secondary_model]
     fallback.assert_awaited_once()
     assert not any(kind == "error" for kind, _, _ in events)
 

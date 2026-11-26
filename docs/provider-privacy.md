@@ -1,5 +1,13 @@
 # Provider privacy register
 
+## Chat provider priority — 26 November 2026
+
+The text router and chat engine prefer eligible Groq GPT-OSS 120B, then Qwen 3.8 27B, before Google and OpenRouter. Vision tries Groq Qwen 3.8 27B first. Groq lists Qwen as supporting text and images and retired Llama 3.3 70B for the free and developer tiers. [Vision models](https://console.groq.com/docs/vision), [Model deprecations](https://console.groq.com/docs/deprecations).
+
+The new priority uses the existing provider eligibility checks and chat-completions endpoint. The local Groq attestation below applies only to its recorded credential. Before enabling Groq on Render, verify Global ZDR for the organization that owns the hosted key and confirm model access using synthetic requests. [Groq data controls](https://console.groq.com/docs/your-data).
+
+Engineering gallery handoff for 26 November 2026. Session / Change Log covers provider order, model defaults, Render configuration and fallback tests. Decision Log records replacing the retired Llama pin and selecting Qwen for vision, with Google-first generation as the alternative. Phase 6 hosted verification remains open.
+
 ## Shared course knowledge authorization — 14 November 2026
 
 - **Authority:** The user answered “Yes, let the AI use it” when asked whether AI answers should use course outlines and syllabus information admins add under Course knowledge. This followed disclosure that relevant excerpts use the existing chat providers and Google's accepted retention terms.

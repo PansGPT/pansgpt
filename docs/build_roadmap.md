@@ -102,7 +102,7 @@ For PansGPT:
 3. Lock secrets and config validation
 4. Build the database foundation (schema, RLS, migrations)
 5. Build the document ingestion engine (R2, PyMuPDF, 8-stage pipeline, gemini-embedding-2, HNSW) <!-- [EMBED FIX] -->
-6. Build the AI/LLM orchestration engine (Gemma 4 → Groq → OpenRouter, tools, SSE)
+6. Build the AI/LLM orchestration engine (Groq → Google → OpenRouter, tools, SSE)
 7. Build the auth backend (JWKS, JWT, RBAC role guards)
 8. Verify all three engines work via pytest API tests before live integration
 9. Build the walking skeleton web UI (sign up → upload → chat → AI response on staging)
@@ -203,7 +203,7 @@ PR reviewed + CI green → merged to main
 | **3**  | Environments Wired            |    Source fixes; live gates pending     | Local, staging, production Supabase + Vercel + Render deployment                                         | Staging URL is reachable; `/health/ready` returns 200                          |
 | **4**  | Database Foundation           |        Testing; DB gates passed         | All migrations, RLS policies, enums, indexes, seed data, 50 tables, 3-pool hybrid search, credit ledger  | `supabase db reset` succeeds locally; migrations apply cleanly to staging      |
 | **5**  | Document Ingestion Engine     |    Source fixes; live gates pending     | R2 storage, PyMuPDF, PDF pipeline, `gemini-embedding-2` (1536d) HNSW — multi-format, ARQ worker pipeline | A PDF can be uploaded and fully indexed via pytest API test                    | <!-- [DIM 1536] --> |
-| **6A** | AI Engine Foundation          |    Source fixes; live gates pending     | Gemma/Groq/OpenRouter failover, 1536d vector search, basic SSE, guard, acronym normalizer                | Streamed AI response over a document works via pytest API test                 | <!-- [DIM 1536] --> |
+| **6A** | AI Engine Foundation          |    Source fixes; live gates pending     | Groq/Google/OpenRouter failover, 1536d vector search, basic SSE, guard, acronym normalizer               | Streamed AI response over a document works via pytest API test                 | <!-- [DIM 1536] --> |
 | **6B** | AI Engine Advanced            |    Source fixes; live gates pending     | Hybrid RAG (FTS+Trigram+RRF), tools.py, multi-turn loop, AI skills, ZDR, Whisper                         | All tools callable by LLM; agentic loop works with 5 turns                     |
 | **7**  | Auth Backend                  |    Source fixes; live gates pending     | JWKS, JWT validation, RBAC role guards, per-client API keys                                              | `GET /auth/me` returns correct user on staging; role guards reject wrong roles |
 | **8**  | Walking Skeleton Web UI       |     Testing: staging slice pending      | Thin auth + upload + chat — proves all 3 engines together                                                | Student signs up, uploads a doc, gets an AI response — on staging              |
@@ -827,7 +827,7 @@ PR reviewed + CI green → merged to main
 > 📖 See implementation_plan.md § Section 6 — AI & LLM Engine (L2483)
 
 - [x] Read and understand Section 6 (AI & LLM Engine) in full before implementing LLM orchestration
-- [x] Understand Provider Topology & Failover Cascade: Gemma 4 (31B/26B) -> Groq (OSS 120B) -> OpenRouter (Nemotron 3)
+- [x] Configure provider priority. Eligible Groq (GPT-OSS 120B and Qwen 3.8 27B) → Gemma 4 (31B and 26B) → OpenRouter.
 - [x] Understand 3-Pool Hybrid Retrieval (Dense Vector + FTS + Trigram with Reciprocal Rank Fusion k=60)
 - [x] Understand LLM Tool Architecture (`tools.py` schemas for rag_search, read_document, web_search, vision_analyze)
 - [x] Understand Multi-Turn Agentic Loop (max 5 turns) with live SSE event emissions
@@ -845,7 +845,7 @@ PR reviewed + CI green → merged to main
 > 📖 See implementation_plan.md § AI Engine Foundation
 
 - [x] Configure primary models (`GEMINI_PRIMARY_MODEL`, `GEMINI_SECONDARY_MODEL`, `GEMINI_EMBEDDING_MODEL`) | file: apps/api/app/core/config.py
-- [x] Configure Groq fallback model (`GROQ_FALLBACK_MODEL`) | file: apps/api/app/core/config.py
+- [x] Configure the primary Groq text model through `GROQ_FALLBACK_MODEL` | file: apps/api/app/core/config.py
 - [x] Correct `OPENROUTER_FALLBACK_MODEL` to match spec (Nemotron 3 Ultra/Super instead of `gemma-2-27b-it`) | file: apps/api/app/core/config.py
 - [x] Correct `GEMINI_EMBEDDING_MODEL` to match spec (`gemini-embedding-2` instead of `gemini-embedding-002`) | file: apps/api/app/core/config.py <!-- [EMBED FIX] -->
 
@@ -892,7 +892,7 @@ PR reviewed + CI green → merged to main
 - [x] Implement basic citation metadata (`page_start`, `page_end`, `doc_title`, `course_code`, `snippet`)
 - [x] Return citations as artifact or payload in `done` event instead of inline `citations` event
 
-### 6A.9 Multi-Tier Model Failover (Gemma → Groq → OpenRouter)
+### 6A.9 Multi-Tier Model Failover (Groq → Google → OpenRouter)
 
 > 📖 See implementation_plan.md § AI Engine Foundation
 
@@ -2067,50 +2067,50 @@ Every item must be confirmed before DNS points to production:
 
 All decisions locked in `implementation_plan.md` Section 1:
 
-| Layer             | Technology                                                   |
-| ----------------- | ------------------------------------------------------------ |
-| Monorepo          | Turborepo + pnpm workspaces                                  |
-| Web Framework     | Next.js 16.3.8, App Router, React 19, TypeScript strict      |
-| Web Styling       | Tailwind CSS v4, OKLCH tokens, Framer Motion                 |
-| Web PDF           | `pdfjs-dist` + TanStack Virtual                              |
-| Web Chat UI       | `@assistant-ui/react`                                        |
-| Web Notes         | Tiptap                                                       |
-| Web PWA           | `@serwist/next`                                              |
-| Web Forms         | React Hook Form + Zod                                        |
-| Web State         | Zustand (global) + TanStack Query (server)                   |
-| Web Components    | Radix UI                                                     |
-| Mobile Framework  | Expo SDK 52+, React Native New Architecture                  |
-| Mobile Navigation | Expo Router v4                                               |
-| Mobile Styling    | NativeWind v4                                                |
-| Mobile Chat UI    | `@assistant-ui/react-native`                                 |
-| Mobile Notes      | `@10play/tentap-editor`                                      |
-| Mobile PDF        | `react-native-pdf` (PDFKit / PdfRenderer)                    |
-| Mobile Offline    | MMKV                                                         |
-| Mobile Build      | EAS (Expo Application Services)                              |
-| Desktop           | Electron 33, offline-first, local SQLite (`better-sqlite3`)  |
-| Backend           | FastAPI, Python 3.12, Pydantic v2, Uvicorn + Gunicorn        |
-| Task Queue        | ARQ + Upstash Redis                                          |
-| PDF Extraction    | PyMuPDF                                                      |
-| Primary LLM       | `gemma-4-31b-it` + `gemma-4-26b-a4b-it` via Google AI Studio |
-| Fast Fallback LLM | `openai/gpt-oss-120b`, `qwen/qwen3.6-27b` via Groq           |
-| Safety Net LLM    | NVIDIA Nemotron models via OpenRouter (free `:free` tier)    |
-| Embeddings        | `gemini-embedding-2` (1536 dimensions, HNSW index)           | <!-- [DIM 1536] --> |
-| Voice STT         | `whisper-large-v3-turbo` / `whisper-large-v3` via Groq       |
-| Web Search        | Tavily (feature-flagged via PostHog)                         |
-| Database          | Supabase Postgres + pgvector, UUIDv7 PKs                     |
-| Auth              | Supabase Auth, RS256 JWT, JWKS validation in FastAPI         |
-| File Storage      | Cloudflare R2 (presigned URLs, $0 egress)                    |
-| Frontend Host     | Vercel (free tier)                                           |
-| Backend Host      | Render (free tier + cron-job.org keep-alive)                 |
-| Email             | Resend (replaces Zoho SMTP) + React Email templates          |
-| Error Tracking    | Sentry (all 4 apps — separate DSNs)                          |
-| Analytics         | PostHog (web + mobile, feature flags, session replay)        |
-| Uptime            | Better Uptime                                                |
-| Payments          | Paystack + Flutterwave (credit debit/refund journal)         |
-| Testing (Backend) | pytest + HTTPX                                               |
-| Testing (Web)     | Vitest + React Testing Library + Playwright E2E              |
-| Testing (Mobile)  | Jest + React Native Testing Library + Maestro E2E            |
-| Testing (Desktop) | Vitest + Playwright (Electron mode)                          |
+| Layer             | Technology                                                  |
+| ----------------- | ----------------------------------------------------------- |
+| Monorepo          | Turborepo + pnpm workspaces                                 |
+| Web Framework     | Next.js 16.3.8, App Router, React 19, TypeScript strict     |
+| Web Styling       | Tailwind CSS v4, OKLCH tokens, Framer Motion                |
+| Web PDF           | `pdfjs-dist` + TanStack Virtual                             |
+| Web Chat UI       | `@assistant-ui/react`                                       |
+| Web Notes         | Tiptap                                                      |
+| Web PWA           | `@serwist/next`                                             |
+| Web Forms         | React Hook Form + Zod                                       |
+| Web State         | Zustand (global) + TanStack Query (server)                  |
+| Web Components    | Radix UI                                                    |
+| Mobile Framework  | Expo SDK 52+, React Native New Architecture                 |
+| Mobile Navigation | Expo Router v4                                              |
+| Mobile Styling    | NativeWind v4                                               |
+| Mobile Chat UI    | `@assistant-ui/react-native`                                |
+| Mobile Notes      | `@10play/tentap-editor`                                     |
+| Mobile PDF        | `react-native-pdf` (PDFKit / PdfRenderer)                   |
+| Mobile Offline    | MMKV                                                        |
+| Mobile Build      | EAS (Expo Application Services)                             |
+| Desktop           | Electron 33, offline-first, local SQLite (`better-sqlite3`) |
+| Backend           | FastAPI, Python 3.12, Pydantic v2, Uvicorn + Gunicorn       |
+| Task Queue        | ARQ + Upstash Redis                                         |
+| PDF Extraction    | PyMuPDF                                                     |
+| Primary chat LLM  | `openai/gpt-oss-120b`, `qwen/qwen3.8-27b` via eligible Groq |
+| Fallback LLM      | `gemma-4-31b-it`, `gemma-4-26b-a4b-it` via Google AI Studio |
+| Safety Net LLM    | NVIDIA Nemotron models via OpenRouter (free `:free` tier)   |
+| Embeddings        | `gemini-embedding-2` (1536 dimensions, HNSW index)          | <!-- [DIM 1536] --> |
+| Voice STT         | `whisper-large-v3-turbo` / `whisper-large-v3` via Groq      |
+| Web Search        | Tavily (feature-flagged via PostHog)                        |
+| Database          | Supabase Postgres + pgvector, UUIDv7 PKs                    |
+| Auth              | Supabase Auth, RS256 JWT, JWKS validation in FastAPI        |
+| File Storage      | Cloudflare R2 (presigned URLs, $0 egress)                   |
+| Frontend Host     | Vercel (free tier)                                          |
+| Backend Host      | Render (free tier + cron-job.org keep-alive)                |
+| Email             | Resend (replaces Zoho SMTP) + React Email templates         |
+| Error Tracking    | Sentry (all 4 apps — separate DSNs)                         |
+| Analytics         | PostHog (web + mobile, feature flags, session replay)       |
+| Uptime            | Better Uptime                                               |
+| Payments          | Paystack + Flutterwave (credit debit/refund journal)        |
+| Testing (Backend) | pytest + HTTPX                                              |
+| Testing (Web)     | Vitest + React Testing Library + Playwright E2E             |
+| Testing (Mobile)  | Jest + React Native Testing Library + Maestro E2E           |
+| Testing (Desktop) | Vitest + Playwright (Electron mode)                         |
 
 > **2026-10-27 quiz performance update:** User requested removal of the second AI review. Generation uses one model pass per batch, bounded provider failover/cooldown, two concurrent batches and bulk writes. Main worker launch is `python -m workers.runner` (immediate notification plus durable fallback). Eligible question-bank reuse avoids AI calls and creates globally bounded, hidden background replenishment; source eligibility is rechecked locally. Untimed attempts can start after the first batch, while timers and submission wait for the full set. See [implementation and verification](quiz-performance-2026-10-27.md).
 

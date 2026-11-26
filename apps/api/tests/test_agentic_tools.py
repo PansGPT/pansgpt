@@ -417,27 +417,23 @@ async def test_empty_lookup_can_return_external_evidence_without_a_canned_reply(
 
 
 # ------------------------------------------------------------------------------
-# 10. Multi-Tier Failover on HTTP 429 Quota Exhaustion
+# 10. Provider priority for grounded chat
 # ------------------------------------------------------------------------------
 @pytest.mark.asyncio
-async def test_multi_tier_failover_http_429_to_groq(monkeypatch):
-    """Verify that HTTP 429 quota exhaustion from Google triggers instant failover to Groq."""
+async def test_grounded_chat_prefers_groq_when_both_providers_are_eligible(monkeypatch):
     engine = MultiTierLlmEngine()
     monkeypatch.setattr(engine, "gemini_key", "live-gemini-key")
     monkeypatch.setattr(engine, "groq_key", "live-groq-key")
 
-    # Mock Google turn to raise 429 quota exhausted error
-    async def mock_gemma_429(*args, **kwargs):
-        raise RuntimeError("429 Resource has been exhausted (check quota).")
+    google = unittest.mock.AsyncMock()
 
-    # Mock Groq turn to return streamed content
     async def mock_groq_turn(*args, **kwargs):
         async def _stream():
-            yield "Failover response from Groq gpt-oss-120b."
+            yield "Response from Groq."
 
         return [], _stream()
 
-    monkeypatch.setattr(engine, "_call_gemma_turn", mock_gemma_429)
+    monkeypatch.setattr(engine, "_call_gemma_turn", google)
     monkeypatch.setattr(engine, "_call_groq_turn", mock_groq_turn)
 
     events = []
@@ -452,7 +448,8 @@ async def test_multi_tier_failover_http_429_to_groq(monkeypatch):
     assert len(text_events) > 0
     assert text_events[0][2] == "groq"
     full_text = "".join(e[1]["token"] for e in text_events)
-    assert "Failover response from Groq" in full_text
+    assert full_text == "Response from Groq."
+    google.assert_not_awaited()
 
 
 # ------------------------------------------------------------------------------

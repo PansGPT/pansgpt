@@ -31,8 +31,8 @@
    - ANN indexes use `USING hnsw ((embedding::halfvec(1536)) halfvec_cosine_ops)`. Retrieval RPCs use the same `halfvec(1536)` cast for indexed cosine search. <!-- [DIM 1536] -->
 
 4. **Zero-Budget ($0) Free-Tier Architecture**:
-   - **Primary LLM**: Google AI Studio Gemma 4 (`gemma-4-31b-it`) & `gemini-embedding-2` (1536d). <!-- [DIM 1536] -->
-   - **Fallback LLM**: Groq (`llama-3.3-70b-versatile`) via circuit breaker.
+   - **Primary LLM**: Eligible Groq `openai/gpt-oss-120b` and `qwen/qwen3.8-27b`. Use Qwen first for vision.
+   - **Fallback LLM**: Google AI Studio Gemma 4 (`gemma-4-31b-it`, `gemma-4-26b-a4b-it`). Embeddings use `gemini-embedding-2` (1536d). <!-- [DIM 1536] -->
    - **Safety-Net LLM**: OpenRouter free-tier.
    - **Document Storage**: Cloudflare R2 (PDF monographs, slide conversions, note attachments).
    - **Queue & Cache**: Upstash Serverless Redis + ARQ background workers.
@@ -136,7 +136,7 @@ pansgpt/
 - Streaming SSE responses (`text/event-stream`) over HTTP/2.
 - Dynamic AI Skill system (`ai_skills` registry) supporting Dosage Calculator, Drug Interaction Checker, Chemical Reaction Drawer.
 - Semantic route-or-answer decisions run in FastAPI: eligible Groq -> Google -> eligible OpenRouter, using the message and bounded selected history. Simple answers/clarifications reuse that completion; do not restore phrase catalogs or generate a second simple answer. If no eligible model returns a valid decision within the budget, return a retryable error and refund/release the run; do not treat provider unavailability as evidence that RAG is needed. See `docs/semantic-routing-2026-10-23.md`.
-- Grounded/deeper generation retains its multi-tier circuit breaker: Gemma 4 -> configured Groq models -> OpenRouter. Scope, permissions, provider privacy and credits remain backend-authoritative.
+- Grounded/deeper generation and vision use eligible Groq -> Google -> OpenRouter with their existing timeouts and capability controls. Scope, permissions, provider privacy and credits remain backend-authoritative.
 - General questions are allowed by explicit user decision on 25 October 2026. Semantic routing distinguishes course evidence from public web evidence; current general facts must not enter pharmacy-document retrieval. Resolve relative dates using the configured request timezone and do not fabricate current answers when search is unavailable. See `docs/general-web-routing-2026-10-25.md`; hosted verification remains open.
 - Conversation titles are backend-generated after successful exchanges. Social names remain provisional (`title_source=pending`) until a substantive topic emerges; final generated and manual names are protected. Use `last_message_at` for activity ordering so rename/pin/archive operations do not reorder unpinned history. Conversation search is owner/university scoped and indexes selected user/assistant message content, excluding private reasoning, hidden branches and deleted chats. See `docs/conversation-management-2026-10-24.md` and `docs/chat-titles-and-progress-2026-10-25.md`.
 - Presentation previews must read the owned saved PPTX through the backend, not public R2/Office URLs or a synthetic replacement. Parse in a bounded subprocess; render typed allowlisted primitives, preserve download access on preview failure, and clear preview state across account/conversation changes. A requested slide total includes the single automatic cover and is validated before upload. See `docs/presentation-workspace-2026-10-25.md`.

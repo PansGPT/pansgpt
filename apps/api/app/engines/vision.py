@@ -287,8 +287,8 @@ class VisionAnalysisEngine:
             "Do not force unrelated clinical interpretations or extra report sections onto a simple question. Keep private reasoning private.\n"
         )
         for provider, key, call in [
-            ("google", self.gemini_key, self._call_google_vision),
             ("groq", self.groq_key, self._call_groq_vision),
+            ("google", self.gemini_key, self._call_google_vision),
             ("openrouter", self.openrouter_key, self._call_openrouter_vision),
         ]:
             if not self._is_active_key(key) or not settings.provider_privacy_allowed(provider):
