@@ -269,11 +269,14 @@ jobs:
   security-scan:
     name: Secret & Vulnerability Scan
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -292,6 +295,27 @@ jobs:
 
       - name: Run Repository Secret Scanner Gate
         run: python tooling/check-secrets.py --all
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@v3
+        with:
+          version: 11
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.12.12"
+      - name: Audit the JavaScript workspace lock
+        run: pnpm audit --audit-level moderate
+      - name: Verify the Docker requirements match the Python lock
+        working-directory: apps/api
+        run: |
+          uv export --locked --no-dev --no-emit-project --no-header --format requirements-txt \
+            --output-file "$RUNNER_TEMP/pansgpt-requirements.txt"
+          diff -u "$RUNNER_TEMP/pansgpt-requirements.txt" requirements.txt
+      - name: Audit Python production dependencies on Linux
+        working-directory: apps/api
+        run: uv audit --locked --no-dev --python-version 3.12 --python-platform linux
 
   auth-browser:
     name: Disposable Auth Browser Journeys

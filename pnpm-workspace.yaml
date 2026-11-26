@@ -7,9 +7,37 @@ allowBuilds:
   sharp: true
   unrs-resolver: true
 overrides:
-  webpack: "5.98.0"
+  webpack: "5.104.1"
   "http-cache-semantics@4.2.0": "4.3.0" # [DEPS FIX]
   "sharp@0.35.4": "0.35.5" # [DEPS FIX]
+  # Patched versions for older Expo tooling and other locked parents.
+  "tar@6.2.1": "7.5.21"
+  "@xmldom/xmldom@0.7.13": "0.8.15"
+  "postcss@8.4.49": "8.5.33"
+  "source-map-js@1.2.1": "1.2.2"
+  "node-forge@1.4.0": "1.4.3"
+  "compression@1.8.1": "1.8.2"
+  "shell-quote@1.10.0": "1.11.0"
+  "undici@6.28.1": "6.29.1"
+  "fast-uri@3.1.7": "3.1.9"
+  "brace-expansion@1.1.18": "1.1.21"
+  "brace-expansion@2.1.4": "2.1.7"
+  "brace-expansion@5.0.9": "5.0.12"
+  "rehype-katex>katex": "^0.18.2"
+  "micromark-extension-math>katex": "^0.18.2"
+  "glob@10.5.0": "14.0.2"
+  "glob@13.0.6": "14.0.2"
+  "xcode>uuid": "11.1.1"
+  "@expo/bunyan>uuid": "11.1.1"
+  "@expo/rudder-sdk-node>uuid": "11.1.1"
+  "@typescript-eslint/typescript-estree>minimatch": "11.0.1"
+  # Keep Expo 52's callers compatible with the replacements below.
+  "metro@0.81.5>image-size": "2.0.3"
+  "query-string@7.1.3>decode-uri-component": "0.5.1"
+
+patchedDependencies:
+  metro@0.81.5: patches/metro@0.81.5.patch
+  query-string@7.1.3: patches/query-string@7.1.3.patch
 
 # Motion's React types must resolve against the web app, not Expo's hoisted React 18 types.
 packageExtensions:
