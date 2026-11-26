@@ -34,7 +34,7 @@ overrides:
 packageExtensionsChecksum: sha256-J3gwSSWOh5bJ4xLvviO8p1wojiOP6d5YCF3h42ZU+LQ=
 
 patchedDependencies:
-  metro@0.81.5: c9b304cbb6df6d58751762d33aae13252353380944d9f2cdc52648cdcb891d5c
+  metro@0.81.5: 609bc27faa53dd5f9a39bf14696ba78be6c2567b53255b6e5322b34882a365d2
   query-string@7.1.3: 26035ca14cc168b9ee3ea4afabacacbd696efdbc92fc6842dad45899287b2003
 
 importers:
@@ -18545,7 +18545,7 @@ snapshots:
       chalk: 4.1.2
       execa: 5.1.1
       invariant: 2.2.4
-      metro: 0.81.5(patch_hash=c9b304cbb6df6d58751762d33aae13252353380944d9f2cdc52648cdcb891d5c)
+      metro: 0.81.5(patch_hash=609bc27faa53dd5f9a39bf14696ba78be6c2567b53255b6e5322b34882a365d2)
       metro-config: 0.81.5
       metro-core: 0.81.5
       node-fetch: 2.7.0
@@ -23072,7 +23072,7 @@ snapshots:
       cosmiconfig: 5.2.1
       flow-enums-runtime: 0.0.6
       jest-validate: 29.7.0
-      metro: 0.81.5(patch_hash=c9b304cbb6df6d58751762d33aae13252353380944d9f2cdc52648cdcb891d5c)
+      metro: 0.81.5(patch_hash=609bc27faa53dd5f9a39bf14696ba78be6c2567b53255b6e5322b34882a365d2)
       metro-cache: 0.81.5
       metro-core: 0.81.5
       metro-runtime: 0.81.5
@@ -23159,7 +23159,7 @@ snapshots:
       "@babel/parser": 7.29.8
       "@babel/types": 7.29.8
       flow-enums-runtime: 0.0.6
-      metro: 0.81.5(patch_hash=c9b304cbb6df6d58751762d33aae13252353380944d9f2cdc52648cdcb891d5c)
+      metro: 0.81.5(patch_hash=609bc27faa53dd5f9a39bf14696ba78be6c2567b53255b6e5322b34882a365d2)
       metro-babel-transformer: 0.81.5
       metro-cache: 0.81.5
       metro-cache-key: 0.81.5
@@ -23172,7 +23172,7 @@ snapshots:
       - supports-color
       - utf-8-validate
 
-  metro@0.81.5(patch_hash=c9b304cbb6df6d58751762d33aae13252353380944d9f2cdc52648cdcb891d5c):
+  metro@0.81.5(patch_hash=609bc27faa53dd5f9a39bf14696ba78be6c2567b53255b6e5322b34882a365d2):
     dependencies:
       "@babel/code-frame": 7.29.7
       "@babel/core": 7.29.7
