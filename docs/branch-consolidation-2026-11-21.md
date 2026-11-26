@@ -80,6 +80,11 @@ commit, with only these five expected corrective files modified. Saved test
 results were checked before committing the remaining correction; no source
 branch or uncommitted work was discarded.
 
+The final reader browser slice still asserted that slow-response copy replaces
+the thinking heading. Both desktop/mobile tests now check the approved separate
+wait hint while confirming that the heading remains intact, with one thinking
+animation and no error/retry banner. No product copy or timeout was changed.
+
 Hosted worker, provider availability, native-device and student release gates
 remain open. Repository consolidation does not certify these integrations.
 

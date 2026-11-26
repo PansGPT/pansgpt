@@ -1488,7 +1488,10 @@ for (const mobile of [false, true]) {
     await page.getByRole("button", { name: "Send message", exact: true }).click();
     const status = page.locator(".study-chat-live-status .t-think");
     await expect(status).toContainText("Thinking");
-    await expect(status).toContainText("This is taking longer than usual.");
+    await expect(page.locator(".study-chat-live-status .study-chat-wait-hint")).toHaveText(
+      "This is taking longer than usual."
+    );
+    await expect(status).toContainText("Thinking");
     await expect(page.locator(".study-chat-live-status")).toHaveCount(1);
     await expect(page.locator(".study-chat-live-status .t-matrix")).toBeVisible();
     await expect(page.locator(".study-chat-notice-banner, .study-chat-error-row")).toHaveCount(0);
