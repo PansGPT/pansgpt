@@ -11,6 +11,7 @@ import fitz  # [IMAGES PHASE]
 import pytest  # [IMAGES PHASE]
 from PIL import Image  # [IMAGES PHASE]
 
+from app.core import database
 from app.core.config import settings  # [IMAGES PHASE]
 from app.engines.classifier import VisionError, image_classifier  # [IMAGES PHASE]
 from app.engines.extractor import (
@@ -174,37 +175,60 @@ async def test_phase2_writes_element_chunk_and_done_row(monkeypatch):  # [IMAGES
     }  # [IMAGES PHASE]
 
     mock_db = MockDBConnection(pending_rows=[pending_row])  # [IMAGES PHASE]
+    checkout = False
 
-    async def mock_connect(*args, **kwargs):  # [IMAGES PHASE]
-        return mock_db  # [IMAGES PHASE]
+    async def acquire(*, timeout):
+        nonlocal checkout
+        assert not checkout
+        checkout = True
+        return mock_db
 
-    monkeypatch.setattr("asyncpg.connect", mock_connect)  # [IMAGES PHASE]
+    async def release(connection):
+        nonlocal checkout
+        assert checkout and connection is mock_db
+        checkout = False
+
+    mock_desc = "[Visual Description: Diagram of cardiac conduction system showing SA node]"
+
+    async def download(*args, **kwargs):
+        assert not checkout
+        return pdf_bytes
+
+    async def classify(*args, **kwargs):
+        assert not checkout
+        return "diagram", mock_desc
+
+    async def embed(*args, **kwargs):
+        assert not checkout
+        return [[0.1] * 1536]
+
+    pool = MagicMock(acquire=AsyncMock(side_effect=acquire), release=AsyncMock(side_effect=release))
+    monkeypatch.setattr(database, "_db_pool", pool)
     monkeypatch.setattr(
         settings, "DATABASE_URL", "postgresql://mock:mock@localhost/mock"
     )  # [IMAGES PHASE]
     monkeypatch.setattr(
-        "app.engines.ingestion.storage_engine.download_bytes", AsyncMock(return_value=pdf_bytes)
+        "app.engines.ingestion.storage_engine.download_bytes", download
     )  # [IMAGES PHASE]
     monkeypatch.setattr("asyncio.sleep", AsyncMock())  # [IMAGES PHASE]
 
-    mock_desc = "[Visual Description: Diagram of cardiac conduction system showing SA node]"  # [IMAGES PHASE]
     with (  # [IMAGES PHASE]
         patch.object(
             image_classifier,
             "classify_and_process",
-            new_callable=AsyncMock,
-            return_value=("diagram", mock_desc),
+            classify,
         ),  # [IMAGES PHASE]
         patch(
             "app.engines.embedder.gemini_embedder.embed_batch",
-            new_callable=AsyncMock,
-            return_value=[[0.1] * 1536],
+            embed,
         ),  # [IMAGES PHASE]
     ):  # [IMAGES PHASE]
         result = await document_ingestion_engine.process_pending_images(
             doc_id, "mock.pdf"
         )  # [IMAGES PHASE]
         assert result == "completed"  # [IMAGES PHASE]
+
+    assert pool.acquire.await_count == pool.release.await_count
 
     # Verify element was inserted
     el_inserts = [

@@ -82,6 +82,26 @@ async def test_capacity_outage_fails_closed_after_one_bounded_retry(monkeypatch)
     assert capacity.active.get() is None
 
 
+async def test_slow_reservation_attempt_leaves_time_to_confirm_receipt(monkeypatch):
+    monkeypatch.setattr(settings, "AI_CAPACITY_ENABLED", True)
+    monkeypatch.setattr(capacity, "ADMISSION_ATTEMPT_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(capacity, "ADMISSION_TIMEOUT_S", 0.75)
+    store = MagicMock()
+    calls: list[tuple[object, ...]] = []
+
+    async def evaluate(*args: object) -> list[int]:
+        calls.append(args)
+        if len(calls) == 1:
+            await asyncio.Event().wait()
+        return [1, 0, 7, 104]
+
+    store.eval = evaluate
+    monkeypatch.setattr(capacity, "redis_client", lambda: store)
+    async with capacity.provider_budget("google", "fixture", "synthetic", 100) as output:
+        assert output == 100
+    assert len(calls) == 2 and calls[0] == calls[1]
+
+
 @pytest.mark.live
 async def test_real_redis_reservation_receipt_does_not_double_count(isolated_redis):
     client, prefix = isolated_redis
@@ -100,6 +120,35 @@ async def test_real_redis_reservation_receipt_does_not_double_count(isolated_red
         assert await client.zcard(keys[0]) == 1
     finally:
         await client.delete(receipt)
+
+
+@pytest.mark.live
+async def test_real_redis_committed_reservation_recovers_after_lost_reply(
+    isolated_redis, monkeypatch
+):
+    client, prefix = isolated_redis
+    monkeypatch.setattr(settings, "AI_CAPACITY_ENABLED", True)
+    monkeypatch.setattr(capacity, "scope_prefix", lambda *_: prefix)
+    commands: list[tuple[object, ...]] = []
+
+    async def eval_with_lost_reply(*args: object) -> list[int]:
+        commands.append(args)
+        result = await client.eval(*args)
+        if len(commands) == 1:
+            await asyncio.Event().wait()
+        return result
+
+    monkeypatch.setattr(capacity, "redis_client", lambda: MagicMock(eval=eval_with_lost_reply))
+    try:
+        async with capacity.provider_budget("google", "fixture", "synthetic", 100) as output:
+            assert output == 100
+        assert len(commands) == 2 and commands[0] == commands[1]
+        assert await client.hget(prefix + ":day", "requests") == "1"
+        assert await client.hget(prefix + ":day", "tokens") == str(commands[0][9])
+        assert await client.zcard(prefix + ":events") == 1
+    finally:
+        if commands:
+            await client.delete(commands[0][7])
 
 
 async def test_generation_uses_atomic_output_grant_and_records_exact_reservation(monkeypatch):

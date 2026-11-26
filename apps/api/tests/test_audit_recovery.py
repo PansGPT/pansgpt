@@ -410,7 +410,7 @@ async def test_empty_ingestion_never_replaces_existing_index(monkeypatch):
     connect = AsyncMock(
         side_effect=AssertionError("An empty extraction must not reach index replacement")
     )
-    monkeypatch.setattr("app.engines.ingestion.asyncpg.connect", connect)
+    monkeypatch.setattr("app.engines.ingestion.require_db_connection", connect)
     with pytest.raises(ValueError, match="no searchable"):
         await document_ingestion_engine.ingest_document_from_r2(
             "018f3a30-0001-7000-8000-000000000001", "source.pdf"

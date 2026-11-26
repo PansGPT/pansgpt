@@ -387,6 +387,8 @@ async def get_chat_session_details(
                 raise HTTPException(
                     503, "Conversation history could not be loaded. Please retry."
                 ) from exc
+        else:
+            raise HTTPException(503, "Conversation history could not be loaded. Please retry.")
 
     if not session_data:  # [TENANT FIX]
         raise HTTPException(status_code=404, detail="Conversation not found.")  # [TENANT FIX]

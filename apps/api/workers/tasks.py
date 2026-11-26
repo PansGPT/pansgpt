@@ -12,6 +12,8 @@ import structlog
 from arq import Retry
 
 from app.core.config import settings
+from app.core.database import DatabaseUnavailable, require_db_connection
+from app.core.diagnostics import error_fields
 from app.engines.converter import convert_office_to_pdf  # [OFFICE PDF FIX]
 from app.engines.ingestion import document_ingestion_engine
 from app.engines.job_outbox import finish_job, record_job
@@ -25,29 +27,17 @@ class StoredUploadError(ValueError):  # [LEFTOVER FIX]
 
 
 async def _claim_document(document_id: str, worker_id: uuid.UUID | None = None) -> bool:
-    """
-    Attempts to atomically claim a document for ingestion using the DB RPC function.
-    Returns True if successfully claimed, False if already claimed or unavailable.
-    """
+    """Claim a pending document; a failed query must reach the job's retry path."""
     if not settings.DATABASE_URL:
-        # In mock / non-DB dev environments, allow job to proceed
         return True
     worker_id = worker_id or uuid.uuid4()
-
-    try:
-        conn = await asyncpg.connect(settings.DATABASE_URL, statement_cache_size=0)
+    async with require_db_connection() as conn:
         row = await conn.fetchrow(
             "SELECT public.claim_document_ingestion($1, $2) AS claimed;",
             uuid.UUID(document_id),
             worker_id,
         )
-        await conn.close()
-        if row and row["claimed"] is True:
-            return True
-        return False
-    except Exception as e:
-        logger.warning("worker_claim_call_failed", document_id=document_id, error=str(e))
-        return False
+    return bool(row and row["claimed"] is True)
 
 
 async def _update_document_status(
@@ -58,31 +48,30 @@ async def _update_document_status(
         return
 
     try:
-        conn = await asyncpg.connect(settings.DATABASE_URL, statement_cache_size=0)
-        if progress is not None:
-            await conn.execute(
-                """
-                UPDATE public.documents
-                SET embedding_status = $2, embedding_progress = $3, updated_at = now()
-                WHERE id = $1 AND ($4::uuid IS NULL OR ingestion_lock_id=$4);
-                """,
-                uuid.UUID(document_id),
-                status,
-                progress,
-                worker_id,
-            )
-        else:
-            await conn.execute(
-                """
-                UPDATE public.documents
-                SET embedding_status = $2, updated_at = now()
-                WHERE id = $1 AND ($3::uuid IS NULL OR ingestion_lock_id=$3);
-                """,
-                uuid.UUID(document_id),
-                status,
-                worker_id,
-            )
-        await conn.close()
+        async with require_db_connection() as conn:
+            if progress is not None:
+                await conn.execute(
+                    """
+                    UPDATE public.documents
+                    SET embedding_status = $2, embedding_progress = $3, updated_at = now()
+                    WHERE id = $1 AND ($4::uuid IS NULL OR ingestion_lock_id=$4);
+                    """,
+                    uuid.UUID(document_id),
+                    status,
+                    progress,
+                    worker_id,
+                )
+            else:
+                await conn.execute(
+                    """
+                    UPDATE public.documents
+                    SET embedding_status = $2, updated_at = now()
+                    WHERE id = $1 AND ($3::uuid IS NULL OR ingestion_lock_id=$3);
+                    """,
+                    uuid.UUID(document_id),
+                    status,
+                    worker_id,
+                )
     except Exception as e:
         logger.warning("worker_status_update_failed", document_id=document_id, error=str(e))
 
@@ -96,13 +85,12 @@ async def _heartbeat_loop(document_id: str, worker_id: uuid.UUID, interval: int 
         try:
             await asyncio.sleep(interval)
             if settings.DATABASE_URL:
-                conn = await asyncpg.connect(settings.DATABASE_URL, statement_cache_size=0)
-                await conn.execute(
-                    "SELECT public.heartbeat_document_ingestion($1, $2);",
-                    uuid.UUID(document_id),
-                    worker_id,
-                )
-                await conn.close()
+                async with require_db_connection() as conn:
+                    await conn.execute(
+                        "SELECT public.heartbeat_document_ingestion($1, $2);",
+                        uuid.UUID(document_id),
+                        worker_id,
+                    )
                 logger.debug("worker_heartbeat_ping_sent", document_id=document_id)
         except asyncio.CancelledError:
             break
@@ -115,19 +103,15 @@ async def _get_document_meta(document_id: str) -> dict | None:  # [WORKER FIX]
     if not settings.DATABASE_URL:  # [WORKER FIX]
         return None  # [WORKER FIX]
     try:  # [WORKER FIX]
-        conn = await asyncpg.connect(  # [WORKER FIX]
-            settings.DATABASE_URL,
-            statement_cache_size=0,  # [WORKER FIX]
-        )  # [WORKER FIX]
-        row = await conn.fetchrow(  # [WORKER FIX]
-            """
-            SELECT id, storage_key, mime_type, converted_key, university_id, course_code, page_count
-            FROM public.documents
-            WHERE id = $1;
-            """,
-            uuid.UUID(document_id),  # [WORKER FIX]
-        )  # [WORKER FIX]
-        await conn.close()  # [WORKER FIX]
+        async with require_db_connection() as conn:
+            row = await conn.fetchrow(  # [WORKER FIX]
+                """
+                SELECT id, storage_key, mime_type, converted_key, university_id, course_code, page_count
+                FROM public.documents
+                WHERE id = $1;
+                """,
+                uuid.UUID(document_id),  # [WORKER FIX]
+            )  # [WORKER FIX]
         return dict(row) if row else None  # [WORKER FIX]
     except Exception as e:  # [WORKER FIX]
         logger.warning(  # [WORKER FIX]
@@ -147,32 +131,28 @@ async def _update_document_converted_info(  # [WORKER FIX]
     if not settings.DATABASE_URL:  # [WORKER FIX]
         return  # [WORKER FIX]
     try:  # [WORKER FIX]
-        conn = await asyncpg.connect(  # [WORKER FIX]
-            settings.DATABASE_URL,
-            statement_cache_size=0,  # [WORKER FIX]
-        )  # [WORKER FIX]
-        if page_count is not None:  # [WORKER FIX]
-            await conn.execute(  # [WORKER FIX]
-                """
-                UPDATE public.documents
-                SET converted_key = $1, page_count = $2, updated_at = NOW()
-                WHERE id = $3;
-                """,
-                converted_key,  # [WORKER FIX]
-                page_count,  # [WORKER FIX]
-                uuid.UUID(document_id),  # [WORKER FIX]
-            )  # [WORKER FIX]
-        else:  # [WORKER FIX]
-            await conn.execute(  # [WORKER FIX]
-                """
-                UPDATE public.documents
-                SET converted_key = $1, updated_at = NOW()
-                WHERE id = $2;
-                """,
-                converted_key,  # [WORKER FIX]
-                uuid.UUID(document_id),  # [WORKER FIX]
-            )  # [WORKER FIX]
-        await conn.close()  # [WORKER FIX]
+        async with require_db_connection() as conn:
+            if page_count is not None:  # [WORKER FIX]
+                await conn.execute(  # [WORKER FIX]
+                    """
+                    UPDATE public.documents
+                    SET converted_key = $1, page_count = $2, updated_at = NOW()
+                    WHERE id = $3;
+                    """,
+                    converted_key,  # [WORKER FIX]
+                    page_count,  # [WORKER FIX]
+                    uuid.UUID(document_id),  # [WORKER FIX]
+                )  # [WORKER FIX]
+            else:  # [WORKER FIX]
+                await conn.execute(  # [WORKER FIX]
+                    """
+                    UPDATE public.documents
+                    SET converted_key = $1, updated_at = NOW()
+                    WHERE id = $2;
+                    """,
+                    converted_key,  # [WORKER FIX]
+                    uuid.UUID(document_id),  # [WORKER FIX]
+                )  # [WORKER FIX]
     except Exception as e:  # [WORKER FIX]
         logger.warning(  # [WORKER FIX]
             "worker_update_converted_info_failed",
@@ -211,7 +191,19 @@ async def ingest_document_job(  # [OFFICE PDF FIX]
     worker_id = uuid.uuid4()
 
     # 1. Concurrency Claim Check
-    claimed = await _claim_document(document_id, worker_id)
+    try:
+        claimed = await _claim_document(document_id, worker_id)
+    except DatabaseUnavailable as exc:
+        logger.warning(
+            "worker_document_claim_unavailable", document_id=document_id, **error_fields(exc)
+        )
+        raise Retry(defer=30) from exc
+    except (TimeoutError, OSError, asyncpg.PostgresConnectionError) as exc:
+        logger.warning(
+            "worker_document_claim_unconfirmed", document_id=document_id, **error_fields(exc)
+        )
+        # PostgreSQL may have committed the claim before the reply was lost.
+        raise Retry(defer=601) from exc
     if not claimed:
         logger.warning(
             "worker_document_claim_rejected",
@@ -437,19 +429,16 @@ async def get_image_status(document_id: str) -> dict[str, int]:  # [IMAGES PHASE
     if not settings.DATABASE_URL:  # [IMAGES PHASE]
         return {}  # [IMAGES PHASE]
     try:  # [IMAGES PHASE]
-        conn = await asyncpg.connect(
-            settings.DATABASE_URL, statement_cache_size=0
-        )  # [IMAGES PHASE]
-        rows = await conn.fetch(  # [IMAGES PHASE]
-            """
-            SELECT status, count(*)::int as count
-            FROM public.document_images
-            WHERE document_id = $1
-            GROUP BY status;
-            """,  # [IMAGES PHASE]
-            uuid.UUID(document_id),  # [IMAGES PHASE]
-        )  # [IMAGES PHASE]
-        await conn.close()  # [IMAGES PHASE]
+        async with require_db_connection() as conn:
+            rows = await conn.fetch(  # [IMAGES PHASE]
+                """
+                SELECT status, count(*)::int as count
+                FROM public.document_images
+                WHERE document_id = $1
+                GROUP BY status;
+                """,  # [IMAGES PHASE]
+                uuid.UUID(document_id),  # [IMAGES PHASE]
+            )  # [IMAGES PHASE]
         return {r["status"]: r["count"] for r in rows}  # [IMAGES PHASE]
     except Exception as e:  # [IMAGES PHASE]
         logger.warning(

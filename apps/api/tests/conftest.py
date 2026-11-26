@@ -137,6 +137,8 @@ def mock_upload_services(monkeypatch: pytest.MonkeyPatch) -> MagicMock:  # [PREL
 
     connection = MagicMock()  # [PRELAUNCH FIX]
     connection.execute = AsyncMock(return_value="INSERT 0 1")  # [PRELAUNCH FIX]
+    connection.fetchrow = AsyncMock(return_value={"max_storage_bytes": 10**9, "status": "active"})
+    connection.fetchval = AsyncMock(return_value=0)
     connection.close = AsyncMock()  # [PRELAUNCH FIX]
     monkeypatch.setattr(settings, "DATABASE_URL", "offline-unit-test")  # [PRELAUNCH FIX]
     monkeypatch.setattr(  # [PRELAUNCH FIX]

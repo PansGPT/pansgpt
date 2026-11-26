@@ -13,12 +13,29 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import fitz
 import pytest
+from arq import Retry
 from PIL import Image
 
 from app.core.config import settings
+from app.core.database import DatabaseUnavailable
 from app.engines.classifier import VisionError, image_classifier
 from app.engines.ingestion import document_ingestion_engine
+from workers import tasks
 from workers.tasks import _get_document_meta, _update_document_converted_info
+
+
+@pytest.mark.parametrize(("failure", "delay"), [(DatabaseUnavailable(), 30), (TimeoutError(), 601)])
+async def test_ingestion_retries_unavailable_or_unconfirmed_claim(monkeypatch, failure, delay):
+    monkeypatch.setattr(settings, "ENABLE_INGESTION", True)
+    claim = AsyncMock(side_effect=failure)
+    body = AsyncMock()
+    monkeypatch.setattr(tasks, "_claim_document", claim)
+    monkeypatch.setattr(tasks.storage_engine, "get_object_size", body)
+    with pytest.raises(Retry) as caught:
+        await tasks.ingest_document_job({}, str(uuid.uuid4()), "synthetic.pdf")
+    assert caught.value.defer_score == delay * 1000
+    body.assert_not_awaited()
+
 
 # ------------------------------------------------------------------------------
 # 1. AST Guard Test: No SQL Strings with '#' Comments

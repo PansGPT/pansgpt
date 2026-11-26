@@ -2,6 +2,37 @@ import pytest
 
 
 @pytest.mark.asyncio
+async def test_chat_readiness_uses_the_provider_admission_pool(monkeypatch):
+    from contextlib import asynccontextmanager
+    from unittest.mock import AsyncMock
+
+    from app import main
+    from app.core import database
+    from app.core.config import settings
+    from app.engines import provider_capacity
+
+    @asynccontextmanager
+    async def no_database(**kwargs):
+        yield None
+
+    monkeypatch.setattr(main, "_readiness_cache", None)
+    monkeypatch.setattr(settings, "ENABLE_AI", True)
+    monkeypatch.setattr(settings, "ENABLE_INGESTION", False)
+    monkeypatch.setattr(settings, "AI_CAPACITY_ENABLED", True)
+    monkeypatch.setattr(settings, "REDIS_URL", "redis://localhost:6379")
+    monkeypatch.setattr(database, "get_db_connection", no_database)
+    store = AsyncMock()
+    store.ping.side_effect = [TimeoutError(), True]
+    monkeypatch.setattr(provider_capacity, "redis_client", lambda: store)
+
+    assert (await main._readiness_payload())["engines"]["redis"] == "error"
+    main._readiness_cache = None
+    assert (await main._readiness_payload())["engines"]["redis"] == "ok"
+    assert store.ping.await_count == 2
+    store.aclose.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("google_key", [None, "configured-fixture"])
 async def test_readiness_uses_google_exception_but_still_requires_a_key(monkeypatch, google_key):
     from contextlib import asynccontextmanager

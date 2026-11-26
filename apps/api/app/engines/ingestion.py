@@ -14,11 +14,11 @@ import uuid
 from collections.abc import Callable
 from typing import Any  # [NUL FIX]
 
-import asyncpg
 import fitz  # [IMAGES PHASE]
 import structlog
 
 from app.core.config import settings
+from app.core.database import require_db_connection
 from app.core.ids import uuid7  # [LEFTOVER FIX]
 from app.engines.chunker import DocumentChunkItem, semantic_chunker
 from app.engines.classifier import image_classifier
@@ -357,19 +357,18 @@ class DocumentIngestionEngine:
             if not settings.DATABASE_URL:
                 return
             try:
-                conn = await asyncpg.connect(settings.DATABASE_URL, statement_cache_size=0)
-                await conn.execute(
-                    """
-                    UPDATE public.documents
-                    SET embedding_progress = $2, updated_at = now()
-                    WHERE id = $1 AND embedding_status = 'processing'
-                      AND ($3::uuid IS NULL OR ingestion_lock_id=$3);
-                    """,
-                    uuid.UUID(document_id),
-                    pct,
-                    worker_id,
-                )
-                await conn.close()
+                async with require_db_connection() as conn:
+                    await conn.execute(
+                        """
+                        UPDATE public.documents
+                        SET embedding_progress = $2, updated_at = now()
+                        WHERE id = $1 AND embedding_status = 'processing'
+                          AND ($3::uuid IS NULL OR ingestion_lock_id=$3);
+                        """,
+                        uuid.UUID(document_id),
+                        pct,
+                        worker_id,
+                    )
             except Exception:
                 pass
 
@@ -386,10 +385,8 @@ class DocumentIngestionEngine:
         # Optimized Batch Upsert to Database (Roadmap 5.7)
         # ----------------------------------------------------------------------
         if settings.DATABASE_URL:
-            conn = None
             try:
-                conn = await asyncpg.connect(settings.DATABASE_URL, statement_cache_size=0)
-                async with conn.transaction():
+                async with require_db_connection() as conn, conn.transaction():
                     if worker_id is not None:
                         owns_lease = await conn.fetchval(
                             "SELECT 1 FROM public.documents WHERE id=$1 AND ingestion_lock_id=$2 AND status='active' AND deleted_at IS NULL FOR UPDATE;",
@@ -577,17 +574,12 @@ class DocumentIngestionEngine:
                     seconds=elapsed_phase1,  # [IMAGES PHASE]
                 )  # [IMAGES PHASE]
 
-                await conn.close()
                 return True
             except Exception as e:
                 logger.error(
                     "database_ingestion_write_failed", error=str(e), document_id=document_id
                 )
-                raise e
-
-            finally:
-                if conn is not None:
-                    await conn.close()
+                raise
 
         return True
 
@@ -613,15 +605,14 @@ class DocumentIngestionEngine:
             logger.warning("database_not_configured_for_process_pending_images")  # [IMAGES PHASE]
             return "completed"  # [IMAGES PHASE]
 
-        conn = await asyncpg.connect(
-            settings.DATABASE_URL, statement_cache_size=0
-        )  # [IMAGES PHASE]
-        try:  # [IMAGES PHASE]
+        doc: fitz.Document | None = None
+        try:
             # Check if converted_key or storage_key should be used  # [IMAGES PHASE]
-            doc_row = await conn.fetchrow(  # [IMAGES PHASE]
-                "SELECT id, storage_key, converted_key, embedding_status, ingestion_lock_id FROM public.documents WHERE id = $1 AND status='active' AND deleted_at IS NULL;",
-                uuid.UUID(document_id),  # [IMAGES PHASE]
-            )  # [IMAGES PHASE]
+            async with require_db_connection() as conn:
+                doc_row = await conn.fetchrow(  # [IMAGES PHASE]
+                    "SELECT id, storage_key, converted_key, embedding_status, ingestion_lock_id FROM public.documents WHERE id = $1 AND status='active' AND deleted_at IS NULL;",
+                    uuid.UUID(document_id),  # [IMAGES PHASE]
+                )  # [IMAGES PHASE]
             if doc_row is None:
                 return "superseded"
             generation = doc_row.get("ingestion_lock_id")
@@ -644,27 +635,28 @@ class DocumentIngestionEngine:
 
             doc = fitz.open(stream=pdf_bytes, filetype="pdf")  # [IMAGES PHASE]
 
-            # Query rows in status 'pending' (and 'failed' with attempts < 5) in page order  # [IMAGES PHASE]
-            rows = await conn.fetch(  # [IMAGES PHASE]
-                """
-                SELECT id, page_number, content_hash, source, width, height, status, attempts
-                FROM public.document_images
-                WHERE document_id = $1 AND (status = 'pending' OR (status = 'failed' AND attempts < 5))
-                ORDER BY page_number ASC, created_at ASC;
-                """,  # [IMAGES PHASE]
-                uuid.UUID(document_id),  # [IMAGES PHASE]
-            )  # [IMAGES PHASE]
+            async with require_db_connection() as conn:
+                # Query rows in status 'pending' (and 'failed' with attempts < 5) in page order  # [IMAGES PHASE]
+                rows = await conn.fetch(  # [IMAGES PHASE]
+                    """
+                    SELECT id, page_number, content_hash, source, width, height, status, attempts
+                    FROM public.document_images
+                    WHERE document_id = $1 AND (status = 'pending' OR (status = 'failed' AND attempts < 5))
+                    ORDER BY page_number ASC, created_at ASC;
+                    """,  # [IMAGES PHASE]
+                    uuid.UUID(document_id),  # [IMAGES PHASE]
+                )  # [IMAGES PHASE]
 
-            # Fetch existing segments for segment_id lookup  # [IMAGES PHASE]
-            segments_records = await conn.fetch(  # [IMAGES PHASE]
-                """
-                SELECT id, start_page, end_page, order_index
-                FROM public.document_segments
-                WHERE document_id = $1
-                ORDER BY start_page ASC, order_index ASC;
-                """,  # [IMAGES PHASE]
-                uuid.UUID(document_id),  # [IMAGES PHASE]
-            )  # [IMAGES PHASE]
+                # Fetch existing segments for segment_id lookup  # [IMAGES PHASE]
+                segments_records = await conn.fetch(  # [IMAGES PHASE]
+                    """
+                    SELECT id, start_page, end_page, order_index
+                    FROM public.document_segments
+                    WHERE document_id = $1
+                    ORDER BY start_page ASC, order_index ASC;
+                    """,  # [IMAGES PHASE]
+                    uuid.UUID(document_id),  # [IMAGES PHASE]
+                )  # [IMAGES PHASE]
 
             def get_segment_id_for_page(p_num: int) -> uuid.UUID | None:  # [IMAGES PHASE]
                 matching = [  # [IMAGES PHASE]
@@ -680,30 +672,6 @@ class DocumentIngestionEngine:
                 return segments_records[0]["id"] if segments_records else None  # [IMAGES PHASE]
 
             consecutive_failures = 0  # [IMAGES PHASE]
-
-            async def _ensure_db() -> asyncpg.Connection:  # [PHASE2 FIX]
-                nonlocal conn  # [PHASE2 FIX]
-                is_alive = False  # [PHASE2 FIX]
-                if conn is not None and not (  # [PHASE2 FIX]
-                    callable(getattr(conn, "is_closed", None)) and conn.is_closed()  # [PHASE2 FIX]
-                ):  # [PHASE2 FIX]
-                    try:  # [PHASE2 FIX]
-                        await asyncio.wait_for(
-                            conn.fetchval("SELECT 1;"), timeout=3.0
-                        )  # [PHASE2 FIX]
-                        is_alive = True  # [PHASE2 FIX]
-                    except Exception:  # [PHASE2 FIX]
-                        try:  # [PHASE2 FIX]
-                            await conn.close()  # [PHASE2 FIX]
-                        except Exception:  # [PHASE2 FIX]
-                            pass  # [PHASE2 FIX]
-                        conn = None  # [PHASE2 FIX]
-                if not is_alive or conn is None:  # [PHASE2 FIX]
-                    conn = await asyncpg.connect(  # [PHASE2 FIX]
-                        settings.DATABASE_URL,  # [PHASE2 FIX]
-                        statement_cache_size=0,  # [PHASE2 FIX]
-                    )  # [PHASE2 FIX]
-                return conn  # [PHASE2 FIX]
 
             for row in rows:  # [IMAGES PHASE]
                 row_id = row["id"]  # [IMAGES PHASE]
@@ -753,15 +721,15 @@ class DocumentIngestionEngine:
                                 break  # [IMAGES PHASE]
 
                 if not image_bytes:  # [IMAGES PHASE]
-                    await _ensure_db()  # [PHASE2 FIX]
-                    await conn.execute(  # [IMAGES PHASE]
-                        """
-                        UPDATE public.document_images
-                        SET status = 'skipped', last_error = 'Image bytes not found in PDF', attempts = attempts + 1, updated_at = now()
-                        WHERE id = $1;
-                        """,  # [IMAGES PHASE]
-                        row_id,  # [IMAGES PHASE]
-                    )  # [IMAGES PHASE]
+                    async with require_db_connection() as conn:
+                        await conn.execute(  # [IMAGES PHASE]
+                            """
+                            UPDATE public.document_images
+                            SET status = 'skipped', last_error = 'Image bytes not found in PDF', attempts = attempts + 1, updated_at = now()
+                            WHERE id = $1;
+                            """,  # [IMAGES PHASE]
+                            row_id,  # [IMAGES PHASE]
+                        )  # [IMAGES PHASE]
                     continue  # [IMAGES PHASE]
 
                 # Throttle  # [IMAGES PHASE]
@@ -785,18 +753,18 @@ class DocumentIngestionEngine:
                     new_attempts = row["attempts"] + 1  # [IMAGES PHASE]
                     new_status = "failed" if new_attempts >= 5 else "pending"  # [IMAGES PHASE]
                     err_msg = str(exc)[:500]  # [IMAGES PHASE]
-                    await _ensure_db()  # [PHASE2 FIX]
-                    await conn.execute(  # [IMAGES PHASE]
-                        """
-                        UPDATE public.document_images
-                        SET attempts = $2, last_error = $3, status = $4, updated_at = now()
-                        WHERE id = $1;
-                        """,  # [IMAGES PHASE]
-                        row_id,  # [IMAGES PHASE]
-                        new_attempts,  # [IMAGES PHASE]
-                        err_msg,  # [IMAGES PHASE]
-                        new_status,  # [IMAGES PHASE]
-                    )  # [IMAGES PHASE]
+                    async with require_db_connection() as conn:
+                        await conn.execute(  # [IMAGES PHASE]
+                            """
+                            UPDATE public.document_images
+                            SET attempts = $2, last_error = $3, status = $4, updated_at = now()
+                            WHERE id = $1;
+                            """,  # [IMAGES PHASE]
+                            row_id,  # [IMAGES PHASE]
+                            new_attempts,  # [IMAGES PHASE]
+                            err_msg,  # [IMAGES PHASE]
+                            new_status,  # [IMAGES PHASE]
+                        )  # [IMAGES PHASE]
                     if consecutive_failures >= max_consecutive_failures:  # [IMAGES PHASE]
                         logger.warning(  # [IMAGES PHASE]
                             "phase2_paused_consecutive_failures",  # [IMAGES PHASE]
@@ -810,37 +778,38 @@ class DocumentIngestionEngine:
                 # Route is None handling: empty output, blocked, or invalid image [PHASE2 FIX]
                 if route is None:  # [PHASE2 FIX]
                     consecutive_failures = 0  # [PHASE2 FIX]
-                    await _ensure_db()  # [PHASE2 FIX]
-                    if (
-                        processed_content is None or processed_content == "invalid image (HTTP 400)"
-                    ):  # [PHASE2 FIX]
-                        await conn.execute(  # [PHASE2 FIX]
-                            """
-                            UPDATE public.document_images
-                            SET attempts = attempts + 1, status = 'skipped', last_error = 'invalid image (HTTP 400)', updated_at = now()
-                            WHERE id = $1;
-                            """,  # [PHASE2 FIX]
-                            row_id,  # [PHASE2 FIX]
-                        )  # [PHASE2 FIX]
-                    elif processed_content == "":  # [PHASE2 FIX]
-                        await conn.execute(  # [PHASE2 FIX]
-                            """
-                            UPDATE public.document_images
-                            SET attempts = attempts + 1, status = 'skipped', last_error = 'empty', updated_at = now()
-                            WHERE id = $1;
-                            """,  # [PHASE2 FIX]
-                            row_id,  # [PHASE2 FIX]
-                        )  # [PHASE2 FIX]
-                    else:  # [PHASE2 FIX]
-                        await conn.execute(  # [PHASE2 FIX]
-                            """
-                            UPDATE public.document_images
-                            SET attempts = attempts + 1, status = 'skipped', last_error = $2, updated_at = now()
-                            WHERE id = $1;
-                            """,  # [PHASE2 FIX]
-                            row_id,  # [PHASE2 FIX]
-                            processed_content,  # [PHASE2 FIX]
-                        )  # [PHASE2 FIX]
+                    async with require_db_connection() as conn:
+                        if (
+                            processed_content is None
+                            or processed_content == "invalid image (HTTP 400)"
+                        ):  # [PHASE2 FIX]
+                            await conn.execute(  # [PHASE2 FIX]
+                                """
+                                UPDATE public.document_images
+                                SET attempts = attempts + 1, status = 'skipped', last_error = 'invalid image (HTTP 400)', updated_at = now()
+                                WHERE id = $1;
+                                """,  # [PHASE2 FIX]
+                                row_id,  # [PHASE2 FIX]
+                            )  # [PHASE2 FIX]
+                        elif processed_content == "":  # [PHASE2 FIX]
+                            await conn.execute(  # [PHASE2 FIX]
+                                """
+                                UPDATE public.document_images
+                                SET attempts = attempts + 1, status = 'skipped', last_error = 'empty', updated_at = now()
+                                WHERE id = $1;
+                                """,  # [PHASE2 FIX]
+                                row_id,  # [PHASE2 FIX]
+                            )  # [PHASE2 FIX]
+                        else:  # [PHASE2 FIX]
+                            await conn.execute(  # [PHASE2 FIX]
+                                """
+                                UPDATE public.document_images
+                                SET attempts = attempts + 1, status = 'skipped', last_error = $2, updated_at = now()
+                                WHERE id = $1;
+                                """,  # [PHASE2 FIX]
+                                row_id,  # [PHASE2 FIX]
+                                processed_content,  # [PHASE2 FIX]
+                            )  # [PHASE2 FIX]
                     continue  # [PHASE2 FIX]
 
                 # Success! In ONE transaction: insert element, chunks with embeddings, mark done, update total_chunks  # [IMAGES PHASE]
@@ -856,8 +825,27 @@ class DocumentIngestionEngine:
                 el_id = uuid7()  # [IMAGES PHASE] [LEFTOVER FIX]
                 seg_id = get_segment_id_for_page(page_num)  # [IMAGES PHASE]
 
-                await _ensure_db()  # [PHASE2 FIX]
-                async with conn.transaction():  # [IMAGES PHASE]
+                # Chunker creates chunks (diagram & table chunks atomic)  # [IMAGES PHASE]
+                el_dict = {  # [IMAGES PHASE]
+                    "id": str(el_id),  # [IMAGES PHASE]
+                    "segment_id": str(seg_id) if seg_id else None,  # [IMAGES PHASE]
+                    "document_id": document_id,  # [IMAGES PHASE]
+                    "page_number": page_num,  # [IMAGES PHASE]
+                    "content_type": ctype,  # [IMAGES PHASE]
+                    "raw_content": processed_content,  # [IMAGES PHASE]
+                }  # [IMAGES PHASE]
+                chunk_items = semantic_chunker.create_chunks_for_elements(
+                    [el_dict]
+                )  # [IMAGES PHASE]
+                if chunk_items:  # [IMAGES PHASE]
+                    texts_to_embed = [c.content for c in chunk_items]  # [IMAGES PHASE]
+                    embeddings = await gemini_embedder.embed_batch(  # [IMAGES PHASE]
+                        texts_to_embed,
+                        kind="document",
+                        max_batch_size=32,  # [IMAGES PHASE]
+                    )  # [IMAGES PHASE]
+
+                async with require_db_connection() as conn, conn.transaction():
                     current = await conn.fetchval(
                         "SELECT 1 FROM public.documents d JOIN public.document_images i ON i.document_id=d.id WHERE d.id=$1 AND i.id=$2 AND i.status IN ('pending','failed') AND d.status='active' AND d.deleted_at IS NULL AND d.ingestion_lock_id IS NOT DISTINCT FROM $3::uuid AND d.embedding_status<>'pending' FOR UPDATE OF d,i;",
                         uuid.UUID(document_id),
@@ -885,25 +873,7 @@ class DocumentIngestionEngine:
                         (max_el_order or 0) + 1,  # [IMAGES PHASE]
                     )  # [IMAGES PHASE]
 
-                    # Chunker creates chunks (diagram & table chunks atomic)  # [IMAGES PHASE]
-                    el_dict = {  # [IMAGES PHASE]
-                        "id": str(el_id),  # [IMAGES PHASE]
-                        "segment_id": str(seg_id) if seg_id else None,  # [IMAGES PHASE]
-                        "document_id": document_id,  # [IMAGES PHASE]
-                        "page_number": page_num,  # [IMAGES PHASE]
-                        "content_type": ctype,  # [IMAGES PHASE]
-                        "raw_content": processed_content,  # [IMAGES PHASE]
-                    }  # [IMAGES PHASE]
-                    chunk_items = semantic_chunker.create_chunks_for_elements(
-                        [el_dict]
-                    )  # [IMAGES PHASE]
-                    if chunk_items:  # [IMAGES PHASE]
-                        texts_to_embed = [c.content for c in chunk_items]  # [IMAGES PHASE]
-                        embeddings = await gemini_embedder.embed_batch(  # [IMAGES PHASE]
-                            texts_to_embed,
-                            kind="document",
-                            max_batch_size=32,  # [IMAGES PHASE]
-                        )  # [IMAGES PHASE]
+                    if chunk_items:
                         max_chunk_idx = await conn.fetchval(  # [IMAGES PHASE]
                             "SELECT COALESCE(MAX(chunk_index), -1) FROM public.document_chunks WHERE document_id = $1;",  # [IMAGES PHASE]
                             uuid.UUID(document_id),  # [IMAGES PHASE]
@@ -967,37 +937,34 @@ class DocumentIngestionEngine:
                         uuid.UUID(document_id),  # [IMAGES PHASE]
                     )  # [IMAGES PHASE]
 
-            doc.close()  # [IMAGES PHASE]
-
             # Final status counts and summary logging  # [IMAGES PHASE]
-            await _ensure_db()  # [PHASE2 FIX]
-            counts_rows = await conn.fetch(  # [IMAGES PHASE]
-                """
-                SELECT status, count(*)::int as count
-                FROM public.document_images
-                WHERE document_id = $1
-                GROUP BY status;
-                """,  # [IMAGES PHASE]
-                uuid.UUID(document_id),  # [IMAGES PHASE]
-            )  # [IMAGES PHASE]
-            counts = {r["status"]: r["count"] for r in counts_rows}  # [IMAGES PHASE]
-            pending_left = counts.get("pending", 0)  # [IMAGES PHASE]
-
-            # If no pending rows left, ensure document embedding_status is completed  # [IMAGES PHASE]
-            if pending_left == 0:  # [IMAGES PHASE]
-                await _ensure_db()  # [PHASE2 FIX]
-                await conn.execute(  # [IMAGES PHASE]
+            async with require_db_connection() as conn:
+                counts_rows = await conn.fetch(  # [IMAGES PHASE]
                     """
-                    UPDATE public.documents
-                    SET embedding_status = CASE WHEN total_chunks > 0 THEN 'completed' ELSE 'failed' END,
-                        embedding_progress = CASE WHEN total_chunks > 0 THEN 100 ELSE 0 END,
-                        updated_at = now()
-                    WHERE id = $1 AND embedding_status = 'processing'
-                      AND ingestion_lock_id IS NOT DISTINCT FROM $2::uuid;
+                    SELECT status, count(*)::int as count
+                    FROM public.document_images
+                    WHERE document_id = $1
+                    GROUP BY status;
                     """,  # [IMAGES PHASE]
                     uuid.UUID(document_id),  # [IMAGES PHASE]
-                    generation,
                 )  # [IMAGES PHASE]
+                counts = {r["status"]: r["count"] for r in counts_rows}  # [IMAGES PHASE]
+                pending_left = counts.get("pending", 0)  # [IMAGES PHASE]
+
+                # If no pending rows left, ensure document embedding_status is completed  # [IMAGES PHASE]
+                if pending_left == 0:  # [IMAGES PHASE]
+                    await conn.execute(  # [IMAGES PHASE]
+                        """
+                        UPDATE public.documents
+                        SET embedding_status = CASE WHEN total_chunks > 0 THEN 'completed' ELSE 'failed' END,
+                            embedding_progress = CASE WHEN total_chunks > 0 THEN 100 ELSE 0 END,
+                            updated_at = now()
+                        WHERE id = $1 AND embedding_status = 'processing'
+                          AND ingestion_lock_id IS NOT DISTINCT FROM $2::uuid;
+                        """,  # [IMAGES PHASE]
+                        uuid.UUID(document_id),  # [IMAGES PHASE]
+                        generation,
+                    )  # [IMAGES PHASE]
 
             elapsed_phase2 = round(time.monotonic() - phase2_start_time, 2)  # [IMAGES PHASE]
             logger.info(  # [IMAGES PHASE]
@@ -1015,15 +982,9 @@ class DocumentIngestionEngine:
             ):  # [IMAGES PHASE]
                 return "paused"  # [IMAGES PHASE]
             return "completed"  # [IMAGES PHASE]
-        finally:  # [IMAGES PHASE]
-            if conn is not None:  # [PHASE2 FIX]
-                try:  # [PHASE2 FIX]
-                    if not (
-                        callable(getattr(conn, "is_closed", None)) and conn.is_closed()
-                    ):  # [PHASE2 FIX]
-                        await conn.close()  # [PHASE2 FIX]
-                except Exception:  # [PHASE2 FIX]
-                    pass  # [PHASE2 FIX]
+        finally:
+            if doc is not None:
+                doc.close()
 
 
 document_ingestion_engine = DocumentIngestionEngine()

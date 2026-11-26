@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from app.core.authorization import require_scoped_document, require_university  # [TENANT FIX]
 from app.core.config import settings
-from app.core.database import get_db_connection  # [TENANT FIX 2]
+from app.core.database import DatabaseUnavailable, get_db_connection, require_db_connection
 from app.core.dependencies import (  # [TENANT FIX]
     UserContext,  # [TENANT FIX]
     get_current_user,  # [TENANT FIX]
@@ -145,14 +145,8 @@ async def initialize_document_upload(
         & {"university_admin", "super_admin"}  # [PRELAUNCH FIX]
         else "pending_review"  # [PRELAUNCH FIX]
     )  # [PRELAUNCH FIX]
-    conn = None  # [PRELAUNCH FIX]
     try:  # [PRELAUNCH FIX]
-        conn = await asyncpg.connect(  # [PRELAUNCH FIX]
-            settings.DATABASE_URL,  # [PRELAUNCH FIX]
-            timeout=3.0,  # [PRELAUNCH FIX]
-            statement_cache_size=0,  # [PRELAUNCH FIX]
-        )  # [PRELAUNCH FIX]
-        async with conn.transaction():  # [PRELAUNCH FIX]
+        async with require_db_connection(timeout=3) as conn, conn.transaction():
             if settings.ENABLE_GOVERNANCE:
                 allocation = await conn.fetchrow(
                     "SELECT max_storage_bytes,status FROM public.universities WHERE id=$1 FOR UPDATE",
@@ -220,9 +214,6 @@ async def initialize_document_upload(
             status_code=503,  # [PRELAUNCH FIX]
             detail="Unable to create upload record.",  # [PRELAUNCH FIX]
         ) from exc  # [PRELAUNCH FIX]
-    finally:  # [PRELAUNCH FIX]
-        if conn is not None:  # [PRELAUNCH FIX]
-            await conn.close()  # [PRELAUNCH FIX]
 
     return DocumentUploadResponse(
         document_id=doc_id,
@@ -257,47 +248,46 @@ async def confirm_document_upload(
     Active documents enter ingestion; pending reviews wait for verified approval. [CHAT FIX 2]
     """
     storage_key = None
-    conn = None  # [CHAT FIX 2]
     if settings.DATABASE_URL:
         try:
-            conn = await asyncpg.connect(settings.DATABASE_URL, timeout=3.0, statement_cache_size=0)
-            row = await conn.fetchrow(
-                "SELECT storage_key, status FROM public.documents "  # [CHAT FIX 2]
-                "WHERE id = $1 AND deleted_at IS NULL;",
-                uuid.UUID(document_id),
-            )
-            if not row:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail=f"Document {document_id} not found",
+            async with require_db_connection(timeout=3) as conn:
+                row = await conn.fetchrow(
+                    "SELECT storage_key, status FROM public.documents "  # [CHAT FIX 2]
+                    "WHERE id = $1 AND deleted_at IS NULL;",
+                    uuid.UUID(document_id),
                 )
-            storage_key = row["storage_key"]
+                if not row:
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail=f"Document {document_id} not found",
+                    )
+                storage_key = row["storage_key"]
 
-            if row["status"] == "pending_review":  # [CHAT FIX 2]
-                return ConfirmUploadResponse(
-                    document_id=document_id,
-                    mode="awaiting_approval",
-                    message="Upload received. Processing will start after approval.",
-                )
-            if row["status"] != "active":  # [CHAT FIX 2]
-                raise HTTPException(
-                    status_code=409, detail="Only approved documents can be processed."
-                )
+                if row["status"] == "pending_review":  # [CHAT FIX 2]
+                    return ConfirmUploadResponse(
+                        document_id=document_id,
+                        mode="awaiting_approval",
+                        message="Upload received. Processing will start after approval.",
+                    )
+                if row["status"] != "active":  # [CHAT FIX 2]
+                    raise HTTPException(
+                        status_code=409, detail="Only approved documents can be processed."
+                    )
 
-            confirmed = await conn.fetchrow(  # [CHAT FIX 2]
-                """
-                UPDATE public.documents
-                SET embedding_status = 'pending', updated_at = now()
-                WHERE id = $1 AND status = 'active' AND deleted_at IS NULL AND embedding_status='pending'
-                RETURNING storage_key; -- [CHAT FIX 2]
-                """,
-                uuid.UUID(document_id),
-            )
-            if not confirmed:
-                raise HTTPException(
-                    status_code=409,
-                    detail="Document is no longer awaiting ingestion. Use re-embed for a replacement run.",
+                confirmed = await conn.fetchrow(  # [CHAT FIX 2]
+                    """
+                    UPDATE public.documents
+                    SET embedding_status = 'pending', updated_at = now()
+                    WHERE id = $1 AND status = 'active' AND deleted_at IS NULL AND embedding_status='pending'
+                    RETURNING storage_key; -- [CHAT FIX 2]
+                    """,
+                    uuid.UUID(document_id),
                 )
+                if not confirmed:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Document is no longer awaiting ingestion. Use re-embed for a replacement run.",
+                    )
         except HTTPException:
             raise
         except Exception as e:
@@ -305,9 +295,6 @@ async def confirm_document_upload(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="Unable to confirm the document upload.",  # [CHAT FIX 2]
             ) from e
-        finally:  # [CHAT FIX 2]
-            if conn is not None:
-                await conn.close()
 
     if not storage_key:
         raise HTTPException(
@@ -521,32 +508,31 @@ async def get_single_document(
         )
 
     try:
-        conn = await asyncpg.connect(settings.DATABASE_URL, timeout=3.0, statement_cache_size=0)
-        row = await conn.fetchrow(
-            """
-            SELECT id, university_id, title, course_code, course_title,
-                   topic, lecturer_name, storage_key, page_count, file_size_bytes,
-                   mime_type, status, embedding_status, embedding_progress,
-                   total_chunks, target_levels, academic_session, semester,
-                   created_at::text,
-                   (SELECT COALESCE(jsonb_object_agg(status,n),'{}'::jsonb)
-                    FROM (SELECT status,count(*)::int AS n FROM public.document_images WHERE document_id=$1 GROUP BY status) image_totals) AS image_counts
-            FROM public.documents
-            WHERE id = $1 AND deleted_at IS NULL;
-            """,
-            doc_uuid,
-        )
+        async with require_db_connection(timeout=3) as conn:
+            row = await conn.fetchrow(
+                """
+                SELECT id, university_id, title, course_code, course_title,
+                       topic, lecturer_name, storage_key, page_count, file_size_bytes,
+                       mime_type, status, embedding_status, embedding_progress,
+                       total_chunks, target_levels, academic_session, semester,
+                       created_at::text,
+                       (SELECT COALESCE(jsonb_object_agg(status,n),'{}'::jsonb)
+                        FROM (SELECT status,count(*)::int AS n FROM public.document_images WHERE document_id=$1 GROUP BY status) image_totals) AS image_counts
+                FROM public.documents
+                WHERE id = $1 AND deleted_at IS NULL;
+                """,
+                doc_uuid,
+            )
 
-        segments_rows = await conn.fetch(
-            """
-            SELECT id, document_id, title, title_source, start_page, end_page, order_index
-            FROM public.document_segments
-            WHERE document_id = $1
-            ORDER BY order_index ASC;
-            """,
-            uuid.UUID(document_id),
-        )
-        await conn.close()
+            segments_rows = await conn.fetch(
+                """
+                SELECT id, document_id, title, title_source, start_page, end_page, order_index
+                FROM public.document_segments
+                WHERE document_id = $1
+                ORDER BY order_index ASC;
+                """,
+                uuid.UUID(document_id),
+            )
 
         if not row:
             raise HTTPException(
@@ -667,9 +653,8 @@ async def update_document_metadata(
     """
 
     try:
-        conn = await asyncpg.connect(settings.DATABASE_URL, timeout=3.0, statement_cache_size=0)
-        res = await conn.fetchrow(query, uuid.UUID(document_id), *values)
-        await conn.close()
+        async with require_db_connection(timeout=3) as conn:
+            res = await conn.fetchrow(query, uuid.UUID(document_id), *values)
         if not res:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -720,16 +705,15 @@ async def soft_delete_document(
         return None
 
     try:
-        conn = await asyncpg.connect(settings.DATABASE_URL, timeout=3.0, statement_cache_size=0)
-        await conn.execute(
-            """
-            UPDATE public.documents
-            SET deleted_at = now(), updated_at = now()
-            WHERE id = $1 AND deleted_at IS NULL;
-            """,
-            uuid.UUID(document_id),
-        )
-        await conn.close()
+        async with require_db_connection(timeout=3) as conn:
+            await conn.execute(
+                """
+                UPDATE public.documents
+                SET deleted_at = now(), updated_at = now()
+                WHERE id = $1 AND deleted_at IS NULL;
+                """,
+                uuid.UUID(document_id),
+            )
         return None
     except Exception as e:
         raise HTTPException(
@@ -756,17 +740,16 @@ async def get_document_segments(
         return []
 
     try:
-        conn = await asyncpg.connect(settings.DATABASE_URL, timeout=3.0, statement_cache_size=0)
-        rows = await conn.fetch(
-            """
-            SELECT id, document_id, title, title_source, start_page, end_page, order_index
-            FROM public.document_segments
-            WHERE document_id = $1
-            ORDER BY order_index ASC;
-            """,
-            uuid.UUID(document_id),
-        )
-        await conn.close()
+        async with require_db_connection(timeout=3) as conn:
+            rows = await conn.fetch(
+                """
+                SELECT id, document_id, title, title_source, start_page, end_page, order_index
+                FROM public.document_segments
+                WHERE document_id = $1
+                ORDER BY order_index ASC;
+                """,
+                uuid.UUID(document_id),
+            )
 
         return [
             DocumentSegmentResponse(
@@ -803,12 +786,11 @@ async def get_document_pdf_stream_url(
     storage_key = None
     if settings.DATABASE_URL:
         try:
-            conn = await asyncpg.connect(settings.DATABASE_URL, timeout=3.0, statement_cache_size=0)
-            row = await conn.fetchrow(  # [OFFICE PDF FIX]
-                "SELECT storage_key, converted_key FROM public.documents WHERE id = $1 AND deleted_at IS NULL;",  # [OFFICE PDF FIX]
-                uuid.UUID(document_id),  # [OFFICE PDF FIX]
-            )  # [OFFICE PDF FIX]
-            await conn.close()  # [OFFICE PDF FIX]
+            async with require_db_connection(timeout=3) as conn:
+                row = await conn.fetchrow(  # [OFFICE PDF FIX]
+                    "SELECT storage_key, converted_key FROM public.documents WHERE id = $1 AND deleted_at IS NULL;",  # [OFFICE PDF FIX]
+                    uuid.UUID(document_id),  # [OFFICE PDF FIX]
+                )  # [OFFICE PDF FIX]
             if row:  # [OFFICE PDF FIX]
                 storage_key = row["converted_key"] or row["storage_key"]  # [OFFICE PDF FIX]
         except Exception:
@@ -867,7 +849,6 @@ async def list_documents(
     results: list[DocumentDetailResponse] = []
     if settings.DATABASE_URL:
         try:
-            conn = await asyncpg.connect(settings.DATABASE_URL, timeout=3.0, statement_cache_size=0)
             query = """
                 SELECT id, university_id, title, course_code, course_title,
                        topic, lecturer_name, storage_key, page_count, file_size_bytes,
@@ -889,8 +870,8 @@ async def list_documents(
                 params.append(course_code.upper().strip())
             query += " ORDER BY created_at DESC LIMIT 50;"
 
-            rows = await conn.fetch(query, *params)
-            await conn.close()
+            async with require_db_connection(timeout=3) as conn:
+                rows = await conn.fetch(query, *params)
 
             for r in rows:
                 results.append(
@@ -916,8 +897,9 @@ async def list_documents(
                         created_at=r["created_at"],
                     )
                 )
-        except Exception:
-            pass
+        except (DatabaseUnavailable, asyncpg.PostgresConnectionError, OSError, TimeoutError) as exc:
+            if not settings.local_dev_enabled:
+                raise HTTPException(503, "Document storage is unavailable.") from exc
 
     return results
 
@@ -936,12 +918,11 @@ async def reembed_document(
 ) -> dict[str, str]:
     if settings.DATABASE_URL:
         try:
-            conn = await asyncpg.connect(settings.DATABASE_URL, timeout=3.0, statement_cache_size=0)
-            await conn.execute(
-                "SELECT public.prepare_document_reembed($1);",
-                uuid.UUID(document_id),
-            )
-            await conn.close()
+            async with require_db_connection(timeout=3) as conn:
+                await conn.execute(
+                    "SELECT public.prepare_document_reembed($1);",
+                    uuid.UUID(document_id),
+                )
             return {"status": "ok", "message": "Document re-embedding queued"}
         except Exception as e:
             raise HTTPException(

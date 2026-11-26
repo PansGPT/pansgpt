@@ -5,7 +5,7 @@ from typing import Any
 import structlog
 
 from app.core.config import settings
-from app.core.database import close_db_pool, get_db_connection, init_db_pool
+from app.core.database import close_db_pool, get_db_connection, init_db_pool, start_db_recovery
 from app.engines.job_outbox import reconcile_jobs
 from app.engines.storage import storage_engine
 
@@ -13,7 +13,8 @@ logger = structlog.get_logger(__name__)
 
 
 async def startup(ctx: dict[str, Any]) -> None:
-    await init_db_pool(min_size=1, max_size=3)
+    if await init_db_pool(max_size=3) is None:
+        start_db_recovery(max_size=3)
     await reconcile_jobs(ctx)
 
 

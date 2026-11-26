@@ -69,18 +69,38 @@ async def test_failed_startup_recovers_with_one_background_loop(monkeypatch):
     monkeypatch.setattr(database, "_db_pool", None)
     monkeypatch.setattr(database, "_recovery_task", None)
     connect = AsyncMock(side_effect=[TimeoutError("PRIVATE DSN"), pool])
+    direct = AsyncMock()
     monkeypatch.setattr(database.asyncpg, "create_pool", connect)
+    monkeypatch.setattr(database.asyncpg, "connect", direct)
     with structlog.testing.capture_logs() as logs:
         assert await database.init_db_pool() is None
         database.start_db_recovery()
         task = database._recovery_task
         database.start_db_recovery()
         assert task is database._recovery_task
+        async with database.get_db_connection() as connection:
+            assert connection is None
         await asyncio.wait_for(asyncio.shield(task), 3)
         assert database._db_pool is pool
         await database.close_db_pool()
     assert connect.await_count == 2 and "PRIVATE" not in str(logs)
+    direct.assert_not_awaited()
     pool.close.assert_awaited_once()
+
+
+async def test_worker_starts_local_pool_recovery_after_cold_outage(monkeypatch):
+    from unittest.mock import Mock
+
+    from workers import maintenance
+
+    connect = AsyncMock(return_value=None)
+    recover = Mock()
+    monkeypatch.setattr(maintenance, "init_db_pool", connect)
+    monkeypatch.setattr(maintenance, "start_db_recovery", recover)
+    monkeypatch.setattr(maintenance, "reconcile_jobs", AsyncMock())
+    await maintenance.startup({})
+    connect.assert_awaited_once_with(max_size=3)
+    recover.assert_called_once_with(max_size=3)
 
 
 async def test_failed_startup_fallback_cannot_open_unbounded_connections(monkeypatch):

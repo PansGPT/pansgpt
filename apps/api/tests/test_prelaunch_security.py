@@ -212,6 +212,8 @@ def upload_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[UploadState]:  # [
     local_mode(monkeypatch, False)  # [PRELAUNCH FIX]
     monkeypatch.setattr(settings, "ENVIRONMENT", "development")  # [PRELAUNCH FIX]
     monkeypatch.setattr(settings, "DATABASE_URL", "offline-unit-test")  # [PRELAUNCH FIX]
+    # These cases cover the upload contract without governance-based tenant selection.
+    monkeypatch.setattr(settings, "ENABLE_GOVERNANCE", False)
     previous = dict(app.dependency_overrides)  # [PRELAUNCH FIX]
     app.dependency_overrides[get_current_user] = lambda: state.user  # [PRELAUNCH FIX]
 

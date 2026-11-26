@@ -3,6 +3,7 @@
 # ==============================================================================
 import asyncio
 import logging
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import TypedDict
@@ -70,19 +71,23 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     pool, *_ = await asyncio.gather(init_db_pool(), prewarm_jwks_cache(), *optional)
     if pool is None:
         start_db_recovery()
-    yield
-    # Shutdown: cleanly close database and provider capacity pools
-    from app.engines.chat_runs import chat_runs
-    from app.engines.provider_capacity import close_capacity
-    from app.engines.provider_http import close_provider_http
+    try:
+        yield
+    finally:
+        from app.engines.chat_runs import chat_runs
+        from app.engines.provider_capacity import close_capacity
+        from app.engines.provider_http import close_provider_http
+        from app.engines.reranker import candidate_reranker
 
-    await chat_runs.shutdown()
-    from app.engines.reranker import candidate_reranker
-
-    candidate_reranker.close()
-    await close_provider_http()
-    await close_capacity()
-    await close_db_pool()
+        try:
+            await chat_runs.shutdown()
+            candidate_reranker.close()
+            await close_provider_http()
+        finally:
+            try:
+                await close_capacity()
+            finally:
+                await close_db_pool()
 
 
 async def _prewarm_capacity() -> None:
@@ -92,13 +97,19 @@ async def _prewarm_capacity() -> None:
         return
     from app.engines.provider_capacity import redis_client
 
+    started = time.monotonic()
     try:
         async with asyncio.timeout(4):
             await redis_client().ping()
-        logger.info("chat_capacity_store_prewarmed", max_connections=8)
+        logger.info(
+            "chat_capacity_store_prewarmed", elapsed_ms=round((time.monotonic() - started) * 1000)
+        )
     except Exception as exc:
         logger.warning(
-            "chat_capacity_store_prewarm_failed", phase="quota_store_connect", **error_fields(exc)
+            "chat_capacity_store_prewarm_failed",
+            phase="quota_store_ping",
+            elapsed_ms=round((time.monotonic() - started) * 1000),
+            **error_fields(exc),
         )
 
 
@@ -205,8 +216,6 @@ _readiness_cache: tuple[float, ReadinessPayload] | None = None
 
 async def _readiness_payload() -> ReadinessPayload:
     """Cache dependency probes independently of which readiness view consumes them."""
-    import time
-
     from app.engines.storage import storage_engine
 
     global _readiness_cache
@@ -247,27 +256,29 @@ async def _readiness_payload() -> ReadinessPayload:
             pass
 
     async def probe_redis() -> None:
-        if (
-            not (
-                settings.ENABLE_INGESTION
-                or settings.ENABLE_AI
-                and (settings.AI_CAPACITY_ENABLED or settings.CHAT_ACTION_RATE_LIMIT_ENABLED)
-            )
-            or not settings.redis_connection_url
-        ):
+        chat_needs_redis = settings.ENABLE_AI and (
+            settings.AI_CAPACITY_ENABLED or settings.CHAT_ACTION_RATE_LIMIT_ENABLED
+        )
+        if not (settings.ENABLE_INGESTION or chat_needs_redis) or not settings.redis_connection_url:
             return
         try:
             import redis.asyncio as aioredis
 
+            from app.engines.provider_capacity import redis_client
+
             async with asyncio.timeout(4):
-                redis = aioredis.from_url(
-                    settings.redis_connection_url, socket_connect_timeout=2, socket_timeout=2
-                )
-                try:
-                    if await redis.ping():
-                        engines["redis"] = "ok"
-                finally:
-                    await redis.aclose()
+                if chat_needs_redis:
+                    ready = await redis_client().ping()
+                else:
+                    redis = aioredis.from_url(
+                        settings.redis_connection_url, socket_connect_timeout=2, socket_timeout=2
+                    )
+                    try:
+                        ready = await redis.ping()
+                    finally:
+                        await redis.aclose()
+                if ready:
+                    engines["redis"] = "ok"
         except Exception:
             pass
 

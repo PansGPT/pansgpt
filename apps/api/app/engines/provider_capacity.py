@@ -24,6 +24,9 @@ from app.core.diagnostics import error_fields
 
 logger = structlog.get_logger(__name__)
 _redis: Redis | None = None
+REDIS_SOCKET_TIMEOUT_S = 3.0
+ADMISSION_ATTEMPT_TIMEOUT_S = 3.0
+ADMISSION_TIMEOUT_S = 5.0
 
 
 class CapacityDeferred(RuntimeError):
@@ -71,8 +74,8 @@ def redis_client() -> Redis:
         pool = BlockingConnectionPool.from_url(
             settings.redis_connection_url,
             decode_responses=True,
-            socket_timeout=3,
-            socket_connect_timeout=3,
+            socket_timeout=REDIS_SOCKET_TIMEOUT_S,
+            socket_connect_timeout=REDIS_SOCKET_TIMEOUT_S,
             max_connections=8,
             timeout=3,
             health_check_interval=30,
@@ -312,27 +315,31 @@ async def provider_budget(
     reserved = input_estimate + output_tokens
     admission_started = time.monotonic()
     try:
-        async with asyncio.timeout(5):
+        async with asyncio.timeout(ADMISSION_TIMEOUT_S):
             for attempt in range(2):
+                attempt_started = time.monotonic()
                 try:
-                    result = await redis_client().eval(
-                        RESERVE,
-                        6,
-                        prefix + ":events",
-                        prefix + ":weights",
-                        prefix + ":day",
-                        prefix + ":blocked",
-                        prefix + ":limits",
-                        prefix + ":receipt:" + identifier,
-                        identifier,
-                        reserved,
-                        limits["rpm"],
-                        limits["rpd"],
-                        limits["tpm"],
-                        limits["tpd"],
-                        input_estimate,
-                        min(output_tokens, 1024) if fit_output else 0,
-                    )
+                    # The pool wait, connection handshake and socket I/O have separate limits.
+                    # Bound their sum so the first attempt leaves time to confirm a receipt.
+                    async with asyncio.timeout(ADMISSION_ATTEMPT_TIMEOUT_S):
+                        result = await redis_client().eval(
+                            RESERVE,
+                            6,
+                            prefix + ":events",
+                            prefix + ":weights",
+                            prefix + ":day",
+                            prefix + ":blocked",
+                            prefix + ":limits",
+                            prefix + ":receipt:" + identifier,
+                            identifier,
+                            reserved,
+                            limits["rpm"],
+                            limits["rpd"],
+                            limits["tpm"],
+                            limits["tpd"],
+                            input_estimate,
+                            min(output_tokens, 1024) if fit_output else 0,
+                        )
                     break
                 except (RedisConnectionError, RedisTimeoutError, TimeoutError) as exc:
                     if attempt:
@@ -341,6 +348,7 @@ async def provider_budget(
                         "provider_admission_retry",
                         provider=provider,
                         model=model,
+                        elapsed_ms=round((time.monotonic() - attempt_started) * 1000),
                         **error_fields(exc),
                     )
                     await asyncio.sleep(0.15)

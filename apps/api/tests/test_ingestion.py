@@ -508,12 +508,14 @@ async def test_get_document_segments_endpoint(  # [TENANT FIX]
 
 
 @pytest.mark.asyncio
-async def test_worker_claim_and_heartbeat_logic():
+async def test_worker_claim_and_heartbeat_logic(monkeypatch):
     """Verify worker claim function and status updates behave correctly."""
     doc_id = str(uuid.uuid4())
-    # Claim returns a boolean without throwing
+    connection = unittest.mock.AsyncMock()
+    connection.fetchrow.return_value = {"claimed": True}
+    monkeypatch.setattr("asyncpg.connect", unittest.mock.AsyncMock(return_value=connection))
     claimed = await _claim_document(doc_id)
-    assert isinstance(claimed, bool)
+    assert claimed is True
 
     # Status update completes without unhandled exceptions
     await _update_document_status(doc_id, status="processing", progress=10)
