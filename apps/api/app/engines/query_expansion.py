@@ -14,7 +14,7 @@ import structlog
 from app.core.config import settings
 from app.core.diagnostics import error_fields
 from app.engines.guard import policy_guard
-from app.engines.provider_capacity import provider_budget
+from app.engines.provider_capacity import observe, provider_budget
 
 logger = structlog.get_logger(__name__)
 
@@ -161,6 +161,9 @@ class QueryExpansionEngine:
                     ),
                     timeout=self.groq_timeout,
                 )
+                usage = getattr(response, "usage", None)
+                if usage is not None:
+                    await observe({}, usage.prompt_tokens, usage.completion_tokens)
             content = response.choices[0].message.content or "{}"
             return json.loads(content)
         except Exception as exc:
@@ -205,6 +208,14 @@ class QueryExpansionEngine:
                         ),
                         timeout=self.hyde_timeout,
                     )
+                    usage = getattr(response, "usage_metadata", None)
+                    if usage is not None:
+                        await observe(
+                            {},
+                            getattr(usage, "prompt_token_count", None),
+                            getattr(usage, "candidates_token_count", None),
+                            additional_thinking_tokens=getattr(usage, "thoughts_token_count", None),
+                        )
             except GoogleServerError as gse:
                 # Backend 500 — non-fatal, fall back to heuristic template
                 logger.debug("hyde_generation_server_error", **error_fields(gse))

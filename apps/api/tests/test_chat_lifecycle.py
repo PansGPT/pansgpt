@@ -1,7 +1,9 @@
 """A completed or cancelled stream must not leave a phantom active run."""
 
 import asyncio
+import uuid
 from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from typing import cast
 from unittest.mock import AsyncMock, MagicMock
 
@@ -11,12 +13,62 @@ from fastapi import BackgroundTasks, Request
 from fastapi.responses import StreamingResponse
 from httpx import AsyncClient
 
+from app.core.config import settings
 from app.engines import recovery
 from app.models.chat import StreamChatRequest
-from app.routers import chat
+from app.routers import chat, chat_sessions
 from tests.conftest import TenantTestState
 
 SESSION = "018f3a30-0001-7000-8000-000000000001"
+
+
+@pytest.mark.parametrize("busy", [True, False])
+async def test_snapshot_without_process_memory_respects_lease_and_replay_fence(
+    client,
+    tenant_state,
+    monkeypatch,
+    busy,
+):
+    monkeypatch.setattr(chat_sessions.chat_runs, "get", MagicMock(return_value=None))
+    run_id, question_id = uuid.uuid4(), uuid.uuid4()
+    connection = MagicMock(
+        fetchrow=AsyncMock(
+            return_value={
+                "active_run_id": run_id,
+                "question_id": question_id,
+                "busy": busy,
+                "tool_started": True,
+            }
+        )
+    )
+
+    @asynccontextmanager
+    async def database():
+        yield connection
+
+    monkeypatch.setattr(chat_sessions, "get_db_connection", database)
+    response = await client.get(f"/api/v1/ai/chat/sessions/{SESSION}/run")
+    snapshot = response.json()
+    assert response.status_code == 200
+    assert snapshot["status"] == ("running" if busy else "interrupted")
+    assert snapshot["error_code"] == (None if busy else "RUN_INTERRUPTED")
+    assert snapshot["run_id"] == str(run_id) and snapshot["user_message_id"] == str(question_id)
+    assert snapshot["retry_blocked"] and not snapshot["retryable"]
+
+
+async def test_preflight_consumes_the_request_budget(client, tenant_state, monkeypatch):
+    monkeypatch.setattr(settings, "CHAT_TOTAL_TIMEOUT_S", 0.15)
+
+    async def ownership(*args):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(chat, "require_owned_session", ownership)
+    response = await client.post(
+        f"/api/v1/ai/chat/sessions/{SESSION}/stream", json={"message": "Synthetic"}
+    )
+    assert response.status_code == 504
+    tenant_state.ai.assert_not_called()
+    tenant_state.credit.assert_not_awaited()
 
 
 async def test_settings_session_listing_paginates_without_changing_default_history(
@@ -172,7 +224,7 @@ async def test_disconnected_browser_does_not_cancel_an_accepted_run(
     assert finish_credit.call_args.kwargs["refund"] is False
 
 
-async def test_title_starts_before_the_answer_finishes(
+async def test_title_waits_until_the_answer_has_finished(
     tenant_state: TenantTestState, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     title_started = asyncio.Event()
@@ -195,14 +247,15 @@ async def test_title_starts_before_the_answer_finishes(
     response = await response_for(tenant_state)
     try:
         await asyncio.wait_for(generation_started.wait(), 1)
-        await asyncio.wait_for(title_started.wait(), 1)
-        naming.assert_awaited_once_with(
-            SESSION, "Synthetic lifecycle question", str(tenant_state.user.id)
-        )
+        naming.assert_not_awaited()
     finally:
         allow_generation.set()
         frames = [frame async for frame in response.body_iterator]
     assert any("event: error" in frame for frame in frames)
+    await asyncio.wait_for(title_started.wait(), 1)
+    naming.assert_awaited_once_with(
+        SESSION, "Synthetic lifecycle question", str(tenant_state.user.id)
+    )
 
 
 async def test_failed_reply_still_schedules_a_title_from_the_saved_question(

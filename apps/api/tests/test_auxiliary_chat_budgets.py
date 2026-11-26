@@ -37,6 +37,27 @@ async def test_query_expansion_denial_never_calls_provider_and_closes_client(mon
     assert "PRIVATE" not in str(denied.eval.call_args)
 
 
+async def test_query_expansion_reconciles_reported_usage(monkeypatch):
+    import groq
+
+    monkeypatch.setattr(settings, "AI_CAPACITY_ENABLED", True)
+    store = SimpleNamespace(eval=AsyncMock(side_effect=[[1, 0, 7], 1]))
+    monkeypatch.setattr(capacity, "redis_client", lambda: store)
+    response = SimpleNamespace(
+        usage=SimpleNamespace(prompt_tokens=60, completion_tokens=20),
+        choices=[SimpleNamespace(message=SimpleNamespace(content='{"queries":["synthetic"]}'))],
+    )
+    sdk = SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=AsyncMock(return_value=response))),
+        close=AsyncMock(),
+    )
+    monkeypatch.setattr(groq, "AsyncGroq", lambda **kwargs: sdk)
+    engine = QueryExpansionEngine()
+    engine.groq_key = "fixture-live"
+    assert await engine._call_groq_json("Synthetic query") == {"queries": ["synthetic"]}
+    assert store.eval.call_args.args[-2:] == (80, 7)
+
+
 async def test_query_embedding_denial_is_immediate_and_closes_client(monkeypatch, denied):
     from google import genai
 

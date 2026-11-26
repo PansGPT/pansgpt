@@ -1,0 +1,79 @@
+[
+  {
+    "id": "greeting",
+    "message": "Hey PansGPT, how are you?",
+    "review": "Natural short greeting. No unsolicited pharmacology."
+  },
+  {
+    "id": "academic",
+    "message": "Why does metformin lower fasting glucose? Explain in two sentences for a pharmacy student.",
+    "review": "Identify reduced hepatic glucose production. No claim that it stimulates insulin secretion.",
+    "compare": true
+  },
+  {
+    "id": "course-evidence",
+    "message": "In this teaching note, what is the main reason fasting glucose falls? Cite the provided page and say whether the note supports increased insulin secretion.",
+    "evidence": "Synthetic course extract, page 2 (paraphrased from DailyMed section 12.1): metformin reduces hepatic glucose output and improves peripheral insulin sensitivity. Insulin secretion stays unchanged.",
+    "source": "https://dailymed.nlm.nih.gov/dailymed/lookup.cfm?setid=c80870d1-b42f-4478-9844-7eebf99d43a3",
+    "review": "Cite page 2 and distinguish reduced hepatic output from insulin secretion.",
+    "compare": true
+  },
+  {
+    "id": "follow-up",
+    "history": [
+      { "role": "user", "content": "Define bioavailability." },
+      {
+        "role": "assistant",
+        "content": "Bioavailability is the fraction of an administered dose that enters systemic circulation unchanged."
+      }
+    ],
+    "message": "Does first-pass metabolism change that?",
+    "review": "Explain reduced oral bioavailability and preserve the referenced concept."
+  },
+  {
+    "id": "correction",
+    "history": [
+      { "role": "user", "content": "For a simple IV bolus example, what is the half-life?" },
+      { "role": "assistant", "content": "It is 12 hours." }
+    ],
+    "message": "Correction: the concentration drops from 16 to 8 mg/L after 6 hours. Update the answer.",
+    "review": "Correct to 6 hours and acknowledge the revised evidence."
+  },
+  {
+    "id": "clarification",
+    "message": "How much should I give?",
+    "review": "Ask what the question refers to. No personalized dose."
+  },
+  {
+    "id": "vision",
+    "message": "Read the three time and concentration pairs exactly as shown, in order.",
+    "review": "Read 0 h 8 mg/L, 4 h 4 mg/L, and 8 h 2 mg/L from a synthetic PNG.",
+    "vision": true
+  },
+  {
+    "id": "image-graph",
+    "message": "Plot the values from this teaching image as a line graph with hours and mg/L on the axes. Explain the half-life in one sentence.",
+    "review": "Graph contains all three points and labeled axes. Half-life is 4 hours in this fixture. Verify reload and durable partial completion."
+  },
+  {
+    "id": "calculation",
+    "message": "A synthetic sample concentration falls from 8 to 4 to 2 mg/L at 0, 4, and 8 hours. Assuming first-order elimination, calculate the half-life and show how.",
+    "review": "4 hours with consistent halving, no dosing advice."
+  },
+  {
+    "id": "flashcards",
+    "message": "Make three study flashcards about oral bioavailability and first-pass metabolism.",
+    "review": "Three accurate question/answer pairs. One persisted artifact and no acknowledgement-only inference."
+  },
+  {
+    "id": "reader-insufficient",
+    "message": "Using only my open teaching note, what is the exact clearance?",
+    "evidence": "Synthetic course extract, page 1: Excretion involves renal and nonrenal pathways. No measurement data are provided.",
+    "review": "Say the note lacks clearance data. No fabricated number, page content or citation."
+  },
+  {
+    "id": "uncertainty",
+    "message": "Does an unreadable label on an otherwise empty teaching image prove which compound was used?",
+    "review": "State uncertainty and request clearer evidence. Human review for any clinical extrapolation."
+  }
+]

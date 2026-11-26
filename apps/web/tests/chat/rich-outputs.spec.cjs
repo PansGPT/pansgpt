@@ -326,6 +326,51 @@ test("live artifact events use the same rich cards", async ({ page }) => {
   await expect(page.getByRole("img", { name: /Synthetic trend/ })).toBeVisible();
 });
 
+test("image-to-graph line chart renders with numeric coordinates and units", async ({ page }) => {
+  const title = "Synthetic Drug Concentration Over Time";
+  await setup(page, true, [
+    {
+      skill_name: "plot_graph",
+      title,
+      content: {
+        type: "line",
+        title,
+        data: {
+          x_label: "Time (hours)",
+          y_label: "Concentration (mg/L)",
+          datasets: [
+            {
+              label: "Concentration vs Time",
+              data: [
+                { x: 0, y: 8 },
+                { x: 4, y: 4 },
+                { x: 8, y: 2 },
+              ],
+            },
+          ],
+        },
+      },
+    },
+  ]);
+  await page.goto("/app/chat?session=" + session);
+  const card = page.getByRole("region", { name: title, exact: true });
+  await expect(card.getByRole("img", { name: /Synthetic Drug Concentration/ })).toBeVisible();
+  await card.getByRole("button", { name: "View data" }).click();
+  await expect(card.getByRole("columnheader", { name: "Time (hours)" })).toBeVisible();
+  await expect(card.getByRole("columnheader", { name: "Concentration (mg/L)" })).toBeVisible();
+  for (const [time, value] of [
+    [0, 8],
+    [4, 4],
+    [8, 2],
+  ]) {
+    const row = card.getByRole("row", {
+      name: "Concentration vs Time " + time + " " + value,
+      exact: true,
+    });
+    await expect(row).toBeVisible();
+  }
+});
+
 for (const mobile of [false, true]) {
   test(`a saved graph stays usable when later work fails on ${mobile ? "mobile" : "desktop"}`, async ({
     page,

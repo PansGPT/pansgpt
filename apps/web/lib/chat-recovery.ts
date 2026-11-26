@@ -29,6 +29,11 @@ export function publicFailure(
     return result("You're offline. Check your connection and try again.", "retry", true);
   if (code === "CONTEXT_TOO_LARGE")
     return result("Try a shorter message or start a new chat.", "edit");
+  if (code === "REQUEST_BUDGET_EXCEEDED")
+    return result(
+      "This request exceeds the current AI capacity. Try a narrower question or select less source material.",
+      "edit"
+    );
   if (code === "401" || text.includes("token has expired") || text.includes("sign in again"))
     return result("Your session has expired. Sign in again to continue.", "sign_in");
   if (code === "402" || text.includes("insufficient credits"))

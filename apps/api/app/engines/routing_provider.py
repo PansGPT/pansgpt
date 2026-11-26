@@ -147,6 +147,7 @@ async def _routing_completion(
                     {},
                     getattr(usage, "prompt_token_count", None),
                     getattr(usage, "candidates_token_count", None),
+                    additional_thinking_tokens=getattr(usage, "thoughts_token_count", None),
                 )
                 logger.info(
                     "intent_provider_usage",
@@ -154,6 +155,7 @@ async def _routing_completion(
                     model=model,
                     prompt_tokens=getattr(usage, "prompt_token_count", None),
                     completion_tokens=getattr(usage, "candidates_token_count", None),
+                    thinking_tokens=getattr(usage, "thoughts_token_count", None),
                 )
             # Account for returned usage even when the answer was truncated.
             if not response.candidates or str(response.candidates[0].finish_reason) not in {

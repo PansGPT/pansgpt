@@ -14,6 +14,14 @@ import { SSEEventStreamReader } from "../lib/sse-parser.ts";
 
 const originalFetch = globalThis.fetch;
 
+test("local payload budget and model context failures have distinct recovery copy", () => {
+  const local = publicFailure("REQUEST_BUDGET_EXCEEDED");
+  const upstream = publicFailure("CONTEXT_TOO_LARGE");
+  assert.equal(local.action, "edit");
+  assert.equal(local.retryable, false);
+  assert.notEqual(local.message, upstream.message);
+});
+
 test("legacy provider failures offer Retry without bypassing tool replay protection", () => {
   assert.equal(publicFailure("PROVIDER_ERROR", "", false).retryable, true);
   const blocked = publicFailure("TOOL_RETRY_BLOCKED", "", false);

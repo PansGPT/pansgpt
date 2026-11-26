@@ -56,6 +56,41 @@ async def normal_stream() -> AsyncIterator[str]:  # [CHAT FIX]
     yield "answer."  # [CHAT FIX]
 
 
+async def test_private_packets_cannot_spend_the_fallback_familys_budget(
+    bounded_engine, monkeypatch
+):
+    monkeypatch.setattr(settings, "CHAT_CHUNK_GAP_TIMEOUT_S", 1.0)
+    bounded_engine.openrouter_key = None
+    closed = asyncio.Event()
+
+    async def private_stream():
+        try:
+            yield "<think>Private activity</think>"
+            await asyncio.Event().wait()
+        finally:
+            closed.set()
+
+    groq = AsyncMock(return_value=([], private_stream()))
+    google = AsyncMock(return_value=([], normal_stream()))
+    monkeypatch.setattr(bounded_engine, "_call_groq_turn", groq)
+    monkeypatch.setattr(bounded_engine, "_call_gemma_turn", google)
+    events = [
+        event
+        async for event in bounded_engine.stream_agentic_chat(
+            "Tutor",
+            "Synthetic",
+            enable_tools=False,
+            deadline=asyncio.get_running_loop().time() + 0.35,
+        )
+    ]
+    assert closed.is_set()
+    groq.assert_awaited_once()
+    google.assert_awaited_once()
+    visible = [(data["token"], provider) for kind, data, provider in events if kind == "text_chunk"]
+    assert "".join(text for text, _ in visible) == "Clean answer."
+    assert all(provider == "google" for _, provider in visible)
+
+
 @pytest.mark.parametrize("stage", ["creation", "lazy_first", "chunk_gap"])  # [CHAT FIX]
 async def test_stalled_model_falls_back_without_partial_text(  # [CHAT FIX]
     bounded_engine: MultiTierLlmEngine,  # [CHAT FIX]

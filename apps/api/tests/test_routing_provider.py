@@ -192,7 +192,7 @@ async def test_truncated_google_response_still_reports_usage(monkeypatch):
     monkeypatch.setattr(transport, "observe", observation)
     with pytest.raises(ValueError, match="did not finish"):
         await routing_completion("google", "fixture", "fixture", "JSON", "Synthetic")
-    observation.assert_awaited_once_with({}, 50, 100)
+    observation.assert_awaited_once_with({}, 50, 100, additional_thinking_tokens=None)
     client.aio.aclose.assert_awaited_once()
 
 

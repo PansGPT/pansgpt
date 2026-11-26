@@ -417,6 +417,7 @@ class VisionAnalysisEngine:
                         {},
                         getattr(usage, "prompt_token_count", None),
                         getattr(usage, "candidates_token_count", None),
+                        additional_thinking_tokens=getattr(usage, "thoughts_token_count", None),
                     )
             return resp.text or ""
 

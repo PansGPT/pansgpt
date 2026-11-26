@@ -82,6 +82,58 @@ async def test_capacity_outage_fails_closed_after_one_bounded_retry(monkeypatch)
     assert capacity.active.get() is None
 
 
+async def test_google_thinking_usage_settles_as_part_of_the_reservation(monkeypatch):
+    monkeypatch.setattr(settings, "AI_CAPACITY_ENABLED", True)
+    store = MagicMock(eval=AsyncMock(side_effect=[[1, 0, 7, 104], 1]))
+    monkeypatch.setattr(capacity, "redis_client", lambda: store)
+    async with capacity.provider_budget("google", "fixture", "synthetic", 100):
+        await capacity.observe({}, 50, 10, additional_thinking_tokens=30)
+    assert store.eval.call_args.args[-2:] == (90, 7)
+
+
+def test_serialized_budget_trims_old_exchanges_and_keeps_required_context(monkeypatch):
+    from app.engines.llm import MultiTierLlmEngine
+
+    monkeypatch.setattr(settings, "AI_CAPACITY_ENABLED", True)
+    evidence = "Course evidence " + "e" * 10000
+    recent = [
+        {"role": "user", "content": "Recent question"},
+        {"role": "assistant", "content": "Recent answer"},
+    ]
+    history = [
+        {"role": "user", "content": "Old question " + "x" * 13000},
+        {"role": "assistant", "content": "Old answer"},
+        *recent,
+    ]
+    results = [{"role": "tool", "content": "A tool result already used in this turn"}]
+    tools = [{"function": {"name": "plot_graph", "description": "x" * 2000}}]
+    legacy = MultiTierLlmEngine._build_provider_messages(
+        evidence, "Follow-up", history, results, 5000
+    )
+    fitted = MultiTierLlmEngine._build_provider_messages(
+        evidence,
+        "Follow-up",
+        history,
+        results,
+        5000,
+        provider="groq",
+        tools=tools,
+    )
+    assert (
+        capacity.estimate_input_tokens({"messages": legacy, "tools": tools})
+        > settings.AI_PROVIDER_BUDGETS["groq"]["tpm"]
+    )
+    assert (
+        capacity.generation_token_limit("groq", {"messages": fitted, "tools": tools}, 4096) >= 1024
+    )
+    assert fitted == [
+        {"role": "system", "content": evidence},
+        *recent,
+        {"role": "user", "content": "Follow-up"},
+        *results,
+    ]
+
+
 async def test_slow_reservation_attempt_leaves_time_to_confirm_receipt(monkeypatch):
     monkeypatch.setattr(settings, "AI_CAPACITY_ENABLED", True)
     monkeypatch.setattr(capacity, "ADMISSION_ATTEMPT_TIMEOUT_S", 0.05)
@@ -215,7 +267,7 @@ async def test_real_redis_fitted_output_respects_observed_and_daily_limits(isola
     daily_rejected = await client.eval(
         capacity.RESERVE, 5, *keys, "daily", 8000, 30, 100, 8000, 10000, 100, 1024
     )
-    assert daily_rejected[0] == 0
+    assert daily_rejected[0] == 0 and daily_rejected[3] == "daily_capacity"
 
 
 @pytest.mark.parametrize(

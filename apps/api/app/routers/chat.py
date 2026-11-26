@@ -422,62 +422,84 @@ async def stream_chat_session(
     user_id = str(current_user.id)  # [TENANT FIX]
     university_id = str(require_university(current_user))  # [TENANT FIX]
     request_started = time.monotonic()
+    clock = asyncio.get_running_loop().time
+    total_budget = settings.CHAT_TOTAL_TIMEOUT_S
+    stream_deadline = clock() + total_budget
+    # Leave time for persistence inside the request budget, and for generation
+    # after image analysis, routing and retrieval.
+    generation_deadline = stream_deadline - min(8.0, total_budget / 10)
+    preparation_deadline = generation_deadline - min(12.0, total_budget / 6)
     request_id = getattr(getattr(request, "state", None), "request_id", None)
     if not isinstance(request_id, str):
         request_id = str(uuid.uuid4())
     run_background_tasks = BackgroundTasks()
     chat_runs.require_room(user_id)
-    bound_document = await require_owned_session(
-        session_id, current_user, payload.parent_message_id
-    )
-    if bound_document:
-        if payload.document_id and payload.document_id != bound_document:
-            raise HTTPException(422, "This conversation is scoped to its original document.")
-        if payload.attachment_ids:
-            await require_reader_attachments(
-                session_id, bound_document, payload.attachment_ids, current_user
+    try:
+        async with asyncio.timeout_at(preparation_deadline), async_phase("chat_preflight"):
+            bound_document = await require_owned_session(
+                session_id, current_user, payload.parent_message_id
             )
-        payload.document_id = bound_document
-        payload.course_code = None
-        payload.enable_rag = True
-    if payload.action_mode and not payload.enable_tools:
-        raise HTTPException(422, "Enable study tools to use this action.")
-    governance_policy = GenerationPolicy()
-    if settings.ENABLE_GOVERNANCE:
-        async with get_db_connection() as governance_conn:
-            if governance_conn is None:
-                raise HTTPException(503, "Unable to verify assessment restrictions. Please retry.")
-            await check_ai_access(governance_conn, current_user)
-            governance_policy = await load_policy(
-                governance_conn,
-                current_user.university_id,
-                current_user.current_level,
-                payload.course_code,
-            )
-    await admit_chat_action(current_user, "send")
-    turn = await prepare_turn(session_id, payload, current_user)
+            if bound_document:
+                if payload.document_id and payload.document_id != bound_document:
+                    raise HTTPException(
+                        422, "This conversation is scoped to its original document."
+                    )
+                if payload.attachment_ids:
+                    await require_reader_attachments(
+                        session_id, bound_document, payload.attachment_ids, current_user
+                    )
+                payload.document_id = bound_document
+                payload.course_code = None
+                payload.enable_rag = True
+            if payload.action_mode and not payload.enable_tools:
+                raise HTTPException(422, "Enable study tools to use this action.")
+            governance_policy = GenerationPolicy()
+            if settings.ENABLE_GOVERNANCE:
+                async with get_db_connection() as governance_conn:
+                    if governance_conn is None:
+                        raise HTTPException(
+                            503, "Unable to verify assessment restrictions. Please retry."
+                        )
+                    await check_ai_access(governance_conn, current_user)
+                    governance_policy = await load_policy(
+                        governance_conn,
+                        current_user.university_id,
+                        current_user.current_level,
+                        payload.course_code,
+                    )
+            await admit_chat_action(current_user, "send")
+            turn = await prepare_turn(session_id, payload, current_user)
+    except TimeoutError as exc:
+        raise HTTPException(
+            504, "Chat could not start before its deadline. Please try again."
+        ) from exc
     user_message_id = turn.user_id
     assistant_message_id = turn.assistant_id
     credit_reserved = False
-    credit_settled = False
+    answer_saved = False
     artifact_saved = False
+    user_message_saved = False
     cleanup_task: asyncio.Task[None] | None = None
 
     async def finish_run() -> None:
         nonlocal cleanup_task
 
         async def cleanup() -> None:
+            cleanup_deadline = min(clock() + 8, stream_deadline + 5)
             try:
-                if credit_reserved and not credit_settled:
-                    async with asyncio.timeout(5):
-                        await _finish_chat_credit(
-                            user_id, assistant_message_id, refund=not artifact_saved
-                        )
+                if credit_reserved:
+                    async with asyncio.timeout_at(min(clock() + 3, cleanup_deadline)):
+                        with phase("credit_settlement"):
+                            await _finish_chat_credit(
+                                user_id,
+                                assistant_message_id,
+                                refund=not (answer_saved or artifact_saved),
+                            )
             except Exception as exc:
                 logger.warning("chat_credit_cleanup_failed", error_type=type(exc).__name__)
             finally:
                 try:
-                    async with asyncio.timeout(15):
+                    async with asyncio.timeout_at(cleanup_deadline):
                         await retry_transient(lambda: release_turn(session_id, turn.run_id))
                 except Exception as exc:
                     logger.error("chat_run_release_failed", error_type=type(exc).__name__)
@@ -495,14 +517,19 @@ async def stream_chat_session(
 
     try:
         if not current_user.dev_bypass and policy_guard.check_prompt_safety(turn.prompt)[0]:
-            await _deduct_user_credit(user_id, assistant_message_id)
+            async with asyncio.timeout_at(preparation_deadline):
+                await _deduct_user_credit(user_id, assistant_message_id)
             credit_reserved = True
+    except TimeoutError as exc:
+        await finish_run()
+        raise HTTPException(
+            504, "Chat could not start before its deadline. Please try again."
+        ) from exc
     except BaseException:
         await finish_run()
         raise
 
     model_started = False  # [CHAT FIX 2]
-    stream_deadline = 0.0
     stream_timeout: asyncio.Timeout | None = None
     event_queue: asyncio.Queue[str | None] = asyncio.Queue(maxsize=8)
     managed: ManagedRun | None = None
@@ -520,8 +547,7 @@ async def stream_chat_session(
         # Event-loop timers may fire before the monotonic deadline on Windows.
         # A receive scope can swallow that cancellation; the timeout object retains it.
         return bool(
-            (stream_timeout is not None and stream_timeout.expired())
-            or (stream_deadline and time.monotonic() >= stream_deadline)
+            (stream_timeout is not None and stream_timeout.expired()) or clock() >= stream_deadline
         )
 
     async def client_disconnected() -> bool:
@@ -599,7 +625,7 @@ async def stream_chat_session(
                     raise
 
     async def sse_event_generator() -> AsyncGenerator[str, None]:
-        nonlocal model_started, credit_settled, artifact_saved  # [CHAT FIX 2]
+        nonlocal model_started, answer_saved, artifact_saved, user_message_saved
         last_heartbeat = time.time()
 
         # 1. Yield init event
@@ -660,10 +686,7 @@ async def stream_chat_session(
                     if not payload.edit_message_id:
                         await select_path(conn, session_id, user_message_id)
 
-        # Naming belongs to the accepted question, not to the answer's outcome.
-        # Start after its transaction commits, before vision/routing/generation.
-        # The tracked task survives a detached view without delaying the stream.
-        chat_runs.defer(_auto_generate_session_title(session_id, turn.prompt, user_id))
+        user_message_saved = True
 
         uploaded_sources = attachment_citations(turn.attachments, payload.document_id)
         image_attachments = [
@@ -673,17 +696,19 @@ async def stream_chat_session(
             if update := progress.emit("analysing_image"):
                 yield update
             try:
+                vision_timeout = asyncio.timeout_at(
+                    min(clock() + settings.VISION_OVERALL_TIMEOUT_SECONDS, preparation_deadline)
+                )
                 async with (
-                    asyncio.timeout(settings.VISION_OVERALL_TIMEOUT_SECONDS),
+                    vision_timeout,
                     async_phase("image_analysis"),
                 ):
                     for image in image_attachments:
-                        image["extracted_text"] = await retry_transient(
-                            lambda: analyze_image(
-                                image, turn.prompt, session_id, user_id, university_id
-                            ),
-                            on_retry=recovering,
+                        image["extracted_text"] = await analyze_image(
+                            image, turn.prompt, session_id, user_id, university_id
                         )
+                if vision_timeout.expired():
+                    raise TimeoutError("Image analysis exceeded its deadline")
             except Exception as exc:
                 logger.warning("chat_image_analysis_failed", error_type=type(exc).__name__)
                 error = {
@@ -708,7 +733,8 @@ async def stream_chat_session(
 
         # 3b. Intent & Complexity Classification (Fast Path vs. Complex Path)
         model_started = True
-        with phase("routing"):
+        routing_timeout = asyncio.timeout_at(preparation_deadline)
+        async with routing_timeout, async_phase("routing"):
             classification = await intent_classifier.classify(
                 query=turn.prompt,
                 history=history_turns,
@@ -720,6 +746,8 @@ async def stream_chat_session(
                 action_mode=payload.action_mode,
                 on_retry=recovering,
             )
+        if routing_timeout.expired():
+            raise RequestDeadlineExceeded("Chat routing exceeded its deadline")
         if await client_disconnected():
             return
         if classification.routing_source == "fallback":
@@ -738,8 +766,11 @@ async def stream_chat_session(
             return
 
         selected_action = CHAT_ACTION_CONFIG.get(payload.action_mode or "")
+        selected_tool = None
         if selected_action and not classification.clarification_required:
             action_label, skill_name = selected_action
+            if not set(classification.suggested_skills) - {skill_name}:
+                selected_tool = skill_name
             classification.intent = IntentType.SKILL_GENERATION
             classification.complexity = ComplexityLevel.COMPLEX
             classification.route = RouteType.COMPLEX_PATH
@@ -819,7 +850,7 @@ async def stream_chat_session(
             else:
                 if update := progress.emit("searching_sources"):
                     yield update
-                with phase("web_retrieval"):
+                async with asyncio.timeout_at(preparation_deadline), async_phase("web_retrieval"):
                     web_result = WebSearchResponse.model_validate(
                         await web_search_engine.search(
                             query=classification.retrieval_query or "",
@@ -849,9 +880,9 @@ async def stream_chat_session(
                 yield update
             try:
                 retrieval_deadline = min(
-                    time.monotonic() + settings.CHAT_RETRIEVAL_TIMEOUT_S, stream_deadline
+                    clock() + settings.CHAT_RETRIEVAL_TIMEOUT_S, preparation_deadline
                 )
-                if time.monotonic() >= retrieval_deadline:
+                if clock() >= retrieval_deadline:
                     raise RequestDeadlineExceeded("Chat request deadline exceeded")
                 async with asyncio.timeout_at(retrieval_deadline), async_phase("course_retrieval"):
                     rag_context, citations = await retry_transient(
@@ -883,7 +914,7 @@ async def stream_chat_session(
                 yield 'event: done\ndata: {"full_text":"","citations_count":0}\n\n'
                 return
             except Exception as exc:
-                if time.monotonic() >= stream_deadline:
+                if clock() >= stream_deadline:
                     raise RequestDeadlineExceeded("Chat request deadline exceeded") from exc
                 timed_out = isinstance(exc, (TimeoutError, QueryCanceledError))
                 logger.warning(
@@ -1040,6 +1071,8 @@ async def stream_chat_session(
                         for item in citations
                     ],
                     session_id=session_id,
+                    selected_tool=selected_tool,
+                    deadline=generation_deadline,
                 ),
                 governance_policy.temperature,
             ):
@@ -1171,19 +1204,27 @@ async def stream_chat_session(
         full_thinking_text = progress.text or None
 
         # 7. Asynchronously save assistant message to DB
+        incomplete = artifact_saved and any(
+            tool.get("status") == "error" for tool in persisted_parts["tools"]
+        )
         with phase("answer_persistence"):
-            await save_assistant_message(full_response_text, citations, full_thinking_text)
-
-        credit_settled = True
-        with phase("credit_settlement"):
-            await _finish_chat_credit(user_id, assistant_message_id, refund=False)
+            await save_assistant_message(
+                full_response_text, citations, full_thinking_text, incomplete=incomplete
+            )
+        answer_saved = True
         # 8. Yield final done event
-        yield f"event: done\ndata: {json.dumps({'full_text': full_response_text, 'citations_count': len(citations), 'provider': last_provider})}\n\n"
+        result = {
+            "full_text": full_response_text,
+            "citations_count": len(citations),
+            "provider": last_provider,
+        }
+        if incomplete:
+            result["completion_warning"] = "additional_work_incomplete"
+        yield f"event: done\ndata: {json.dumps(result)}\n\n"
 
     async def bounded_sse_events() -> AsyncGenerator[str, None]:  # [CHAT FIX]
-        nonlocal stream_deadline, stream_timeout
-        stream_deadline = time.monotonic() + settings.CHAT_TOTAL_TIMEOUT_S
-        stream_timeout = asyncio.timeout(settings.CHAT_TOTAL_TIMEOUT_S)
+        nonlocal stream_timeout
+        stream_timeout = asyncio.timeout_at(stream_deadline)
         try:  # [CHAT FIX]
             async with stream_timeout:  # [CHAT FIX]
                 async for event in sse_event_generator():  # [CHAT FIX]
@@ -1336,6 +1377,10 @@ async def stream_chat_session(
         if run.snapshot.status != "cancelled":
             # Telemetry does not keep the response or Retry button waiting.
             chat_runs.defer(run_background_tasks())
+            if user_message_saved:
+                # The answer no longer shares this run's model quota or connection
+                # slots with its lower-priority title inference.
+                chat_runs.defer(_auto_generate_session_title(session_id, turn.prompt, user_id))
 
     try:
         chat_runs.start(managed, produce, finalize)

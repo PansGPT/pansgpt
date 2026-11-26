@@ -128,6 +128,17 @@ async def google_turn(
                     model=model, contents=contents, config=config
                 )
                 async for chunk in response:
+                    usage = getattr(chunk, "usage_metadata", None)
+                    if usage is not None:
+                        from app.engines.llm import MultiTierLlmEngine
+
+                        await observe(
+                            {},
+                            getattr(usage, "prompt_token_count", None),
+                            getattr(usage, "candidates_token_count", None),
+                            additional_thinking_tokens=getattr(usage, "thoughts_token_count", None),
+                        )
+                        MultiTierLlmEngine._log_provider_usage("google", model, usage)
                     for candidate in chunk.candidates or []:
                         check_finish_reason(getattr(candidate, "finish_reason", None))
                         for part in (candidate.content.parts if candidate.content else []) or []:
@@ -143,19 +154,9 @@ async def google_turn(
                                 yield ""
                             if part.text:
                                 yield f"<think>{part.text}</think>" if part.thought else part.text
-                    if getattr(chunk, "usage_metadata", None) is not None:
-                        from app.engines.llm import MultiTierLlmEngine
-
-                        await observe(
-                            {},
-                            getattr(chunk.usage_metadata, "prompt_token_count", None),
-                            getattr(chunk.usage_metadata, "candidates_token_count", None),
-                        )
-                        MultiTierLlmEngine._log_provider_usage(
-                            "google", model, chunk.usage_metadata
-                        )
-                        thinking = getattr(chunk.usage_metadata, "thoughts_token_count", None)
-                        output = getattr(chunk.usage_metadata, "candidates_token_count", None)
+                    if usage is not None:
+                        thinking = getattr(usage, "thoughts_token_count", None)
+                        output = getattr(usage, "candidates_token_count", None)
                         advanced = (
                             type(thinking) is int
                             and thinking > last_thinking

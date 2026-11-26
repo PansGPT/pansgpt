@@ -44,14 +44,18 @@ def generation_token_limit(provider: str, payload: object, desired: int) -> int:
     """
     if not settings.AI_CAPACITY_ENABLED:
         return desired
-    input_tokens = math.ceil(len(json.dumps(payload, ensure_ascii=False, default=str).encode()) / 3)
-    available = settings.AI_PROVIDER_BUDGETS[provider]["tpm"] - input_tokens
+    input_tokens = estimate_input_tokens(payload)
+    ceiling = settings.AI_PROVIDER_BUDGETS[provider]["tpm"]
+    available = ceiling - input_tokens
     if available < 256:
         logger.info(
             "provider_context_rejected",
             provider=provider,
             input_estimate=input_tokens,
-            token_limit=settings.AI_PROVIDER_BUDGETS[provider]["tpm"],
+            requested_output_tokens=desired,
+            token_limit=ceiling,
+            reason="request_exceeds_budget",
+            limit_source="application_tpm",
         )
         raise CapacityDeferred(60, "request_exceeds_budget")
     limit = min(desired, available)
@@ -64,6 +68,10 @@ def generation_token_limit(provider: str, payload: object, desired: int) -> int:
             output_tokens=limit,
         )
     return limit
+
+
+def estimate_input_tokens(payload: object) -> int:
+    return math.ceil(len(json.dumps(payload, ensure_ascii=False, default=str).encode()) / 3)
 
 
 def redis_client() -> Redis:
@@ -127,19 +135,19 @@ if minimum>0 then
  if deadline>tonumber(now[1]) and remaining>=0 then room=math.min(room,remaining) end
  if room>=input+minimum then tokens=math.min(tokens,room) end
 end
-if tokens>tpm then return {-1,60,day} end
+if tokens>tpm then return {-1,60,day,tpm} end
 for _,kind in ipairs({'tokens','requests'}) do
  local deadline=tonumber(redis.call('HGET',KEYS[5],kind..'_until') or '0')
  local remaining=tonumber(redis.call('HGET',KEYS[5],kind..'_remaining') or '-1')
  local needed=kind=='tokens' and tokens or 1
  if deadline>tonumber(now[1]) and remaining>=0 and remaining<needed then
-  return {0,math.ceil(deadline-tonumber(now[1])),day}
+  return {0,math.ceil(deadline-tonumber(now[1])),day,'observed_'..kind}
  end
 end
-if daily_r>=rpd or daily_t+tokens>tonumber(ARGV[6]) then return {0,86400-(tonumber(now[1])%86400),day} end
+if daily_r>=rpd or daily_t+tokens>tonumber(ARGV[6]) then return {0,86400-(tonumber(now[1])%86400),day,'daily_capacity'} end
 if redis.call('ZCARD',KEYS[1])>=rpm or used+tokens>tpm then
  local first=redis.call('ZRANGE',KEYS[1],0,0,'WITHSCORES')
- return {0,math.max(1,math.ceil((tonumber(first[2] or ms)+60001-ms)/1000)),day}
+ return {0,math.max(1,math.ceil((tonumber(first[2] or ms)+60001-ms)/1000)),day,'rolling_capacity'}
 end
 redis.call('ZADD',KEYS[1],ms,ARGV[1]); redis.call('HSET',KEYS[2],ARGV[1],tokens)
 redis.call('HINCRBY',KEYS[3],'requests',1); redis.call('HINCRBY',KEYS[3],'tokens',tokens)
@@ -240,12 +248,17 @@ async def observe(
     headers: Mapping[str, str],
     prompt_tokens: int | None = None,
     completion_tokens: int | None = None,
+    *,
+    additional_thinking_tokens: int | None = None,
 ) -> None:
     ticket = active.get()
     if ticket is None:
         return
     if prompt_tokens is not None and completion_tokens is not None:
-        ticket.actual = max(0, prompt_tokens + completion_tokens)
+        extra = additional_thinking_tokens if type(additional_thinking_tokens) is int else 0
+        ticket.actual = max(0, prompt_tokens + completion_tokens + extra)
+    if type(additional_thinking_tokens) is int:
+        ticket.thinking_tokens = additional_thinking_tokens
     if type(prompt_tokens) is int:
         ticket.prompt_tokens = prompt_tokens
     if type(completion_tokens) is int:
@@ -309,9 +322,7 @@ async def provider_budget(
     limits = settings.AI_PROVIDER_BUDGETS[provider]
     prefix = scope_prefix(provider, model)
     identifier = uuid4().hex
-    input_estimate = math.ceil(
-        len(json.dumps(payload, ensure_ascii=False, default=str).encode()) / 3
-    ) + max(0, input_token_reserve)
+    input_estimate = estimate_input_tokens(payload) + max(0, input_token_reserve)
     reserved = input_estimate + output_tokens
     admission_started = time.monotonic()
     try:
@@ -362,21 +373,28 @@ async def provider_budget(
         )
         raise CapacityDeferred(30, "capacity_store_unavailable") from exc
     if int(result[0]) != 1:
-        reason = "request_exceeds_budget" if int(result[0]) == -1 else "provider_capacity"
-        if len(result) > 3:
+        oversized = int(result[0]) == -1
+        cause = result[3] if len(result) > 3 else None
+        reason = "request_exceeds_budget" if oversized else "provider_capacity"
+        limit_source = "effective_tpm" if oversized else "capacity_window"
+        if cause in {"observed_tokens", "observed_requests", "daily_capacity", "rolling_capacity"}:
+            limit_source = cause
+        elif not oversized and cause is not None:
             reason = (
-                "provider_rate_limit"
-                if result[3] == "provider_rate_limit"
-                else "provider_unavailable"
+                "provider_rate_limit" if cause == "provider_rate_limit" else "provider_unavailable"
             )
+            limit_source = "provider_cooldown"
         logger.info(
             "provider_admission_deferred",
             provider=provider,
             model=model,
             reason=reason,
             retry_after_s=float(result[1]),
+            input_estimate=input_estimate,
+            requested_output_tokens=output_tokens,
             reserved_tokens=reserved,
-            token_limit=limits["tpm"],
+            token_limit=int(result[3]) if oversized and len(result) > 3 else limits["tpm"],
+            limit_source=limit_source,
         )
         raise CapacityDeferred(
             float(result[1]),

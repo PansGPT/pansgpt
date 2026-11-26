@@ -20,11 +20,12 @@ from app.core.config import settings
 from app.core.database import get_db_connection
 from app.core.diagnostics import error_fields, phase
 from app.core.ids import uuid7  # [LEFTOVER FIX]
+from app.engines.chat_runs import chat_runs
 from app.engines.presentation_completion import (
     merge_presentation_sources,
     presentation_confirmation,
 )
-from app.engines.provider_capacity import CapacityDeferred
+from app.engines.provider_capacity import CapacityDeferred, estimate_input_tokens
 from app.engines.recovery import retry_transient, transient
 from app.engines.skills import SKILL_TOOL_DEFINITIONS, skill_engine
 from app.engines.thinking import ThinkingStreamParser  # [CHAT FIX]  # [CHAT FIX 2]
@@ -92,6 +93,9 @@ class MultiTierLlmEngine:
         history: list[dict[str, Any]] | None,
         agent_turns: list[dict[str, Any]],
         max_history_tokens: int,
+        *,
+        provider: str | None = None,
+        tools: list[dict[str, Any]] | None = None,
     ) -> list[dict[str, Any]]:
         """Assembles prompt context dynamically trimmed to provider token quotas."""
         msgs: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
@@ -102,11 +106,53 @@ class MultiTierLlmEngine:
                 content = item.get("content")
                 if role in ("user", "assistant") and content and isinstance(content, str):
                     valid_history.append({"role": role, "content": content})
-            while (
-                valid_history
-                and (sum(len(m["content"]) for m in valid_history) // 4) > max_history_tokens
-            ):
-                valid_history.pop(0)
+            if provider and settings.AI_CAPACITY_ENABLED:
+                # Keep the most recent exchange as a unit. System evidence,
+                # the current request, and already-executed tools are required.
+                recent = next(
+                    (
+                        i
+                        for i in range(len(valid_history) - 1, -1, -1)
+                        if valid_history[i]["role"] == "user"
+                    ),
+                    0,
+                )
+                ceiling = settings.AI_PROVIDER_BUDGETS[provider]["tpm"]
+                headroom = min(settings.TEXT_CHAT_MAX_TOKENS, 1024)
+                before = len(valid_history)
+                while recent > 0:
+                    history_size = sum(len(m["content"]) for m in valid_history) // 4
+                    payload = {
+                        "messages": [
+                            *msgs,
+                            *valid_history,
+                            {"role": "user", "content": user_message},
+                            *agent_turns,
+                        ],
+                        "tools": tools,
+                    }
+                    if (
+                        history_size <= max_history_tokens
+                        and estimate_input_tokens(payload) + headroom <= ceiling
+                    ):
+                        break
+                    next_turn = next(
+                        i for i in range(1, recent + 1) if valid_history[i]["role"] == "user"
+                    )
+                    valid_history = valid_history[next_turn:]
+                    recent -= next_turn
+                if before != len(valid_history):
+                    logger.info(
+                        "chat_history_fitted",
+                        provider=provider,
+                        omitted_history_messages=before - len(valid_history),
+                    )
+            else:
+                while (
+                    valid_history
+                    and sum(len(m["content"]) for m in valid_history) // 4 > max_history_tokens
+                ):
+                    valid_history.pop(0)
             msgs.extend(valid_history)
         msgs.append({"role": "user", "content": user_message})
         msgs.extend(agent_turns)
@@ -379,10 +425,14 @@ class MultiTierLlmEngine:
         public_web_search: bool = False,
         current_information: bool = False,
         document_id: str | None = None,
+        selected_tool: str | None = None,
+        deadline: float | None = None,
     ) -> AsyncGenerator[tuple[str, Any, str], None]:  # [CHAT FIX]
         attempt_state = {"model": "unknown"}  # [CHAT FIX]
+        if deadline is None:
+            deadline = asyncio.get_running_loop().time() + settings.CHAT_TOTAL_TIMEOUT_S
         try:  # [CHAT FIX]
-            async with asyncio.timeout(settings.CHAT_TOTAL_TIMEOUT_S):  # [CHAT FIX]
+            async with asyncio.timeout_at(deadline):
                 async for event in self._stream_agentic_chat(  # [CHAT FIX]
                     system_prompt,  # [CHAT FIX]
                     user_message,  # [CHAT FIX]
@@ -403,10 +453,11 @@ class MultiTierLlmEngine:
                     public_web_search=public_web_search,
                     current_information=current_information,
                     document_id=document_id,
+                    selected_tool=selected_tool,
+                    deadline=deadline,
                 ):  # [CHAT FIX]
                     yield event  # [CHAT FIX]
         except TimeoutError as exc:  # [CHAT FIX]
-            self.circuits.failed(attempt_state["model"])
             logger.warning(  # [CHAT FIX]
                 "chat_model_deadline_exceeded",  # [CHAT FIX]
                 model=attempt_state["model"],  # [CHAT FIX]
@@ -460,14 +511,17 @@ class MultiTierLlmEngine:
     @staticmethod  # [CHAT FIX 2]
     def _stream_error_code(exc: Exception) -> str:  # [CHAT FIX 2]
         if isinstance(exc, CapacityDeferred) and exc.reason == "request_exceeds_budget":
-            return "CONTEXT_TOO_LARGE"
+            return "REQUEST_BUDGET_EXCEEDED"
         if isinstance(exc, TimeoutError):  # [CHAT FIX 2]
             return "TIMEOUT"  # [CHAT FIX 2]
-        status = error_fields(exc).get("http_status")
+        fields = error_fields(exc)
+        if fields.get("provider_error_code") == "context_length_exceeded":
+            return "CONTEXT_TOO_LARGE"
+        status = fields.get("http_status")
         if status is not None:
             return str(status)
         if isinstance(exc, CapacityDeferred):
-            return "503"
+            return "429" if exc.reason == "provider_rate_limit" else "503"
         if transient(exc):
             return "503"
         return "PROVIDER_ERROR"
@@ -481,6 +535,8 @@ class MultiTierLlmEngine:
         attempt_state: dict[str, str],  # [CHAT FIX 2]
         *,
         tool_expected: bool = False,
+        attempt_deadline: float | None = None,
+        has_visible_output: Callable[[], bool] | None = None,
     ) -> tuple[list[dict[str, Any]], AsyncGenerator[str, None] | None]:  # [CHAT FIX 2]
         attempt_state["model"] = model  # [CHAT FIX 2]
         timeout = (
@@ -488,7 +544,11 @@ class MultiTierLlmEngine:
             if tool_expected
             else min(settings.CHAT_FIRST_CHUNK_TIMEOUT_S, settings.CHAT_TEXT_START_TIMEOUT_S)
         )
-        first_deadline = asyncio.get_running_loop().time() + timeout  # [CHAT FIX 2]
+        clock = asyncio.get_running_loop().time
+        started = clock()
+        first_deadline = started + timeout
+        if attempt_deadline is not None:
+            first_deadline = min(first_deadline, attempt_deadline)
         stream: AsyncIterator[str] | None = None  # [CHAT FIX 2]
 
         async def close() -> None:  # [CHAT FIX 2]
@@ -531,10 +591,7 @@ class MultiTierLlmEngine:
                         logger.info(
                             "model_first_packet",
                             model=model,
-                            elapsed_ms=round(
-                                (asyncio.get_running_loop().time() - (first_deadline - timeout))
-                                * 1000
-                            ),
+                            elapsed_ms=round((clock() - started) * 1000),
                         )
                         break
             if not calls and first is None:  # [CHAT FIX 2]
@@ -544,7 +601,10 @@ class MultiTierLlmEngine:
                 attempt_state["error_code"] = self._stream_error_code(exc)  # [CHAT FIX 2]
             await close()  # [CHAT FIX 2]
             if isinstance(exc, TimeoutError):  # [CHAT FIX 2]
-                raise timed_out("first_chunk", timeout, exc) from exc  # [CHAT FIX 2]
+                phase_name = (
+                    "first_chunk" if first_deadline == started + timeout else "before_public_output"
+                )
+                raise timed_out(phase_name, first_deadline - started, exc) from exc
             raise  # [CHAT FIX 2]
         if first is None:  # [CHAT FIX 2]
             await close()  # [CHAT FIX 2]
@@ -554,17 +614,26 @@ class MultiTierLlmEngine:
             try:  # [CHAT FIX 2]
                 yield first  # [CHAT FIX 2]
                 while True:  # [CHAT FIX 2]
+                    gap = settings.CHAT_CHUNK_GAP_TIMEOUT_S
+                    cutoff = clock() + gap
+                    phase_name = "chunk_gap"
+                    if (
+                        attempt_deadline is not None
+                        and has_visible_output is not None
+                        and not has_visible_output()
+                        and attempt_deadline < cutoff
+                    ):
+                        cutoff = attempt_deadline
+                        phase_name = "before_public_output"
                     try:  # [CHAT FIX 2]
-                        async with asyncio.timeout(  # [CHAT FIX 2]
-                            settings.CHAT_CHUNK_GAP_TIMEOUT_S  # [CHAT FIX 2]
-                        ):  # [CHAT FIX 2]
+                        async with asyncio.timeout_at(cutoff):
                             chunk = await anext(iterator)  # [CHAT FIX 2]
                     except StopAsyncIteration:  # [CHAT FIX 2]
                         break  # [CHAT FIX 2]
                     except TimeoutError as exc:  # [CHAT FIX 2]
                         raise timed_out(  # [CHAT FIX 2]
-                            "chunk_gap",  # [CHAT FIX 2]
-                            settings.CHAT_CHUNK_GAP_TIMEOUT_S,  # [CHAT FIX 2]
+                            phase_name,
+                            gap if phase_name == "chunk_gap" else cutoff - started,
                             exc,  # [CHAT FIX 2]
                         ) from exc  # [CHAT FIX 2]
                     yield chunk
@@ -606,6 +675,9 @@ class MultiTierLlmEngine:
         public_web_search: bool = False,
         current_information: bool = False,
         document_id: str | None = None,
+        *,
+        selected_tool: str | None = None,
+        deadline: float,
     ) -> AsyncGenerator[tuple[str, Any, str], None]:
         """
         Multi-turn Agentic Chat Streamer (max 5 turns):
@@ -620,7 +692,7 @@ class MultiTierLlmEngine:
         if attempt_state is None:  # [CHAT FIX]
             attempt_state = {"model": "unknown"}  # [CHAT FIX]
         start_time = time.time()
-        generation_started = time.monotonic()
+        clock = asyncio.get_running_loop().time
         capacity_waited = 0.0
         collected_tokens: list[str] = []
         active_provider = "groq"
@@ -654,6 +726,13 @@ class MultiTierLlmEngine:
                 active_tools = await available_tools(levels)
             else:
                 active_tools = ALL_TOOL_DEFINITIONS
+            if selected_tool is not None:
+                active_tools = [
+                    tool for tool in active_tools if tool["function"]["name"] == selected_tool
+                ]
+                if not active_tools:
+                    yield "error", {"code": "TOOL_UNAVAILABLE", "retryable": False}, "error"
+                    return
 
         if active_tools:
             # This copy is request-local; never mutate the shared/cached tool registry.
@@ -746,9 +825,19 @@ class MultiTierLlmEngine:
 
             failed_attempts = 0
             capacity_attempt = 0
+            failure_codes: list[str] = []
             while True:
                 deferred: list[tuple[str, str, CapacityDeferred]] = []
                 store_unavailable = False
+                family_deadlines: dict[str, float] = {}
+                families = {
+                    family
+                    for family, candidate, credential, _ in candidates
+                    if self._is_live_key(credential)
+                    and settings.provider_privacy_allowed(family)
+                    and self.circuits.retry_after(candidate) <= 0
+                    and self.start_cooldowns.get(candidate, 0) <= time.monotonic()
+                }
                 for provider, model, key, budget in candidates:
                     if self.start_cooldowns.get(model, 0) > time.monotonic():
                         logger.info("model_start_cooldown_active", provider=provider, model=model)
@@ -763,9 +852,34 @@ class MultiTierLlmEngine:
                             reason="privacy_not_verified",
                         )
                         continue
+                    if provider not in family_deadlines:
+                        other_families = families - family_deadlines.keys() - {provider}
+                        reserve = (
+                            min(
+                                2 * settings.CHAT_FIRST_CHUNK_TIMEOUT_S if tools_for_turn else 15,
+                                max(0.0, deadline - clock()) / 2,
+                            )
+                            if other_families
+                            else 0.0
+                        )
+                        family_deadlines[provider] = deadline - reserve
+                    attempt_deadline = family_deadlines[provider]
+                    if attempt_deadline - clock() <= min(
+                        0.05, settings.CHAT_FIRST_CHUNK_TIMEOUT_S / 10
+                    ):
+                        continue
                     active_provider, active_model = provider, model
                     messages = self._build_provider_messages(
-                        system_prompt, user_message, history, agent_tool_messages, budget
+                        system_prompt,
+                        user_message,
+                        history,
+                        agent_tool_messages,
+                        budget,
+                        provider=provider,
+                        tools=tools_for_turn,
+                    )
+                    active_prompt_tokens = estimate_input_tokens(
+                        {"messages": messages, "tools": tools_for_turn}
                     )
 
                     async def create() -> tuple[list[dict[str, Any]], AsyncIterator[str] | None]:
@@ -783,10 +897,21 @@ class MultiTierLlmEngine:
 
                     try:
                         logger.info(
-                            "model_attempt_started", provider=provider, model=model, turn=turn + 1
+                            "model_attempt_started",
+                            provider=provider,
+                            model=model,
+                            turn=turn + 1,
+                            remaining_ms=round((deadline - clock()) * 1000),
+                            before_public_ms=round((attempt_deadline - clock()) * 1000),
+                            input_estimate=active_prompt_tokens,
                         )
                         tool_calls, text_gen = await self._bounded_model_turn(
-                            model, create, attempt_state, tool_expected=bool(tools_for_turn)
+                            model,
+                            create,
+                            attempt_state,
+                            tool_expected=bool(tools_for_turn),
+                            attempt_deadline=attempt_deadline,
+                            has_visible_output=lambda: bool(turn_visible_tokens),
                         )
                         if text_gen is not None:
                             async for event in consume_stream():
@@ -803,6 +928,15 @@ class MultiTierLlmEngine:
                         text_gen = None
                         tool_calls = []
                         attempt_state["error_code"] = self._stream_error_code(exc)
+                        failure_codes.append(attempt_state["error_code"])
+                        family_expired = (
+                            isinstance(exc, ChatDeadlineError)
+                            and exc.deadline == "before_public_output"
+                        )
+                        if family_expired:
+                            # Some event-loop timers fire slightly early. The expired
+                            # slice still belongs to the next eligible family.
+                            family_deadlines[provider] = clock()
                         if (
                             isinstance(exc, ChatDeadlineError)
                             and exc.deadline == "first_chunk"
@@ -815,7 +949,7 @@ class MultiTierLlmEngine:
                                 model=model,
                                 cooldown_s=30,
                             )
-                        if not isinstance(exc, CapacityDeferred):
+                        if not isinstance(exc, CapacityDeferred) and not family_expired:
                             self.circuits.failed(model)
                         logger.warning(
                             "model_failover",
@@ -854,7 +988,7 @@ class MultiTierLlmEngine:
                 # Positive jitter prevents clients released by the same quota
                 # window from re-entering together; never retry before reset.
                 delay = max(shortage.seconds, 2**capacity_attempt) + random.uniform(0.05, 0.25)
-                remaining = settings.CHAT_TOTAL_TIMEOUT_S - (time.monotonic() - generation_started)
+                remaining = deadline - clock()
                 if (
                     capacity_attempt >= MAX_CAPACITY_RETRIES
                     or capacity_waited + delay > MAX_CAPACITY_WAIT_S
@@ -901,15 +1035,17 @@ class MultiTierLlmEngine:
                     self._is_live_key(key)  # [CHAT FIX]
                     for key in (self.gemini_key, self.groq_key, self.openrouter_key)  # [CHAT FIX]
                 ):  # [CHAT FIX]
+                    static_codes = {"REQUEST_BUDGET_EXCEEDED", "CONTEXT_TOO_LARGE"}
+                    code = next(
+                        (item for item in reversed(failure_codes) if item not in static_codes),
+                        failure_codes[-1] if failure_codes else "PROVIDER_ERROR",
+                    )
                     yield (  # [CHAT FIX]
                         "error",  # [CHAT FIX]
                         {  # [CHAT FIX]
                             "error": "Unable to generate an answer right now. Please try again.",  # [CHAT FIX 2]
-                            "code": attempt_state.get(  # [CHAT FIX 2]
-                                "error_code",  # [CHAT FIX 2]
-                                "PROVIDER_ERROR",  # [CHAT FIX 2]
-                            ),  # [CHAT FIX 2]
-                            "retryable": True,  # [CHAT FIX 2]
+                            "code": code,
+                            "retryable": code not in static_codes,
                             "model": attempt_state["model"],  # [CHAT FIX 2]
                         },  # [CHAT FIX]
                         "error",  # [CHAT FIX]
@@ -1251,16 +1387,19 @@ class MultiTierLlmEngine:
         # Record final telemetry
         latency = int((time.time() - start_time) * 1000)
         completion_tokens = sum(len(t) for t in collected_tokens) // 4
-        await self._record_telemetry(
-            active_provider,
-            active_model,
-            latency,
-            active_prompt_tokens,
-            completion_tokens,
-            "success" if generation_successful else "error",
-            user_id,
-            university_id,
-        )
+        if user_id is not None:
+            chat_runs.defer(
+                self._record_telemetry(
+                    active_provider,
+                    active_model,
+                    latency,
+                    active_prompt_tokens,
+                    completion_tokens,
+                    "success" if generation_successful else "error",
+                    user_id,
+                    university_id,
+                )
+            )
 
     async def stream_chat(
         self,
