@@ -195,39 +195,42 @@ PR reviewed + CI green → merged to main
 
 ## 📋 Phase Overview
 
-|   #    | Phase                         |                 Status                  | What Gets Built                                                                                          | Gate Before Continuing                                                         |
-| :----: | ----------------------------- | :-------------------------------------: | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| **0**  | Local Dev Environment         |    Source fixes; live gates pending     | Every developer runs the full stack locally                                                              | All services start without errors                                              |
-| **1**  | Monorepo Scaffold + CI        |    Source fixes; live gates pending     | Repo structure, turbo.json, git hooks, PR templates, blocking CI                                         | CI passes on an empty repo push                                                |
-| **2**  | Secrets + Config              |    Source fixes; live gates pending     | `.env.example`, Pydantic BaseSettings, `@t3-oss/env-nextjs`, per-env isolation                           | App refuses to start with missing vars                                         |
-| **3**  | Environments Wired            |    Source fixes; live gates pending     | Local, staging, production Supabase + Vercel + Render deployment                                         | Staging URL is reachable; `/health/ready` returns 200                          |
-| **4**  | Database Foundation           |        Testing; DB gates passed         | All migrations, RLS policies, enums, indexes, seed data, 50 tables, 3-pool hybrid search, credit ledger  | `supabase db reset` succeeds locally; migrations apply cleanly to staging      |
-| **5**  | Document Ingestion Engine     |    Source fixes; live gates pending     | R2 storage, PyMuPDF, PDF pipeline, `gemini-embedding-2` (1536d) HNSW — multi-format, ARQ worker pipeline | A PDF can be uploaded and fully indexed via pytest API test                    | <!-- [DIM 1536] --> |
-| **6A** | AI Engine Foundation          |    Source fixes; live gates pending     | Groq/Google/OpenRouter failover, 1536d vector search, basic SSE, guard, acronym normalizer               | Streamed AI response over a document works via pytest API test                 | <!-- [DIM 1536] --> |
-| **6B** | AI Engine Advanced            |    Source fixes; live gates pending     | Hybrid RAG (FTS+Trigram+RRF), tools.py, multi-turn loop, AI skills, ZDR, Whisper                         | All tools callable by LLM; agentic loop works with 5 turns                     |
-| **7**  | Auth Backend                  |    Source fixes; live gates pending     | JWKS, JWT validation, RBAC role guards, per-client API keys                                              | `GET /auth/me` returns correct user on staging; role guards reject wrong roles |
-| **8**  | Walking Skeleton Web UI       |     Testing: staging slice pending      | Thin auth + upload + chat — proves all 3 engines together                                                | Student signs up, uploads a doc, gets an AI response — on staging              |
-| **9**  | Design System + App Shell     | Library verified; app integration gated | OKLCH tokens, atomic components, 3 themes, navigation                                                    | Core screens navigable with real design                                        |
-| **10** | PDF Reader (Web)              |     In progress — first study slice     | 4-layer virtualized reader, highlights, AI sidebar, snip-to-chat                                         | Student opens, reads, highlights, and Snips to Chat                            |
-| **11** | AI Chat Interface (Web)       |               ⏳ Pending                | `assistant-ui`, streaming, `<BranchPicker />`, voice, generative UI skills                               | Student chats with the AI; branch navigation works                             |
-| **12** | Learn Mode (Web)              |               ⏳ Pending                | Section outline, explanations, check questions, mastery ring                                             | Student studies a section and answers recall checks                            |
-| **13** | Quiz System (Web)             |               In Progress               | Async ARQ job, 5 formats, timed interface, results, share card                                           | Student generates and completes a quiz                                         |
-| **14** | Notes (Web)                   |               ⏳ Pending                | Tiptap editor, idb-keyval offline, sync-on-reconnect                                                     | Student writes, edits, and syncs a note                                        |
-| **15** | Timetable + Dashboard (Web)   |               ⏳ Pending                | Schedule engine, home page, recents carousel, tasks list                                                 | Home page shows real timetable and recent activity                             |
-| **16** | Portals                       |               ⏳ Pending                | Lecturer submission, admin management, super admin                                                       | Lecturer submits → admin approves → document enters ingestion                  |
-| **17** | Settings + Profile + Feedback |               ⏳ Pending                | Profile, preferences, session management, CSAT, feedback triage                                          | Student updates profile and theme; feedback lands in admin                     |
-| **18** | Credits + Payments            |               ⏳ Pending                | Double-entry credit ledger, Paystack, Flutterwave                                                        | Student purchases credits and spends them on AI                                |
-| **19** | Email System                  |               ⏳ Pending                | Resend, React Email templates, ARQ worker queue                                                          | Welcome email arrives after signup                                             |
-| **20** | Mobile (Expo)                 |               ⏳ Pending                | Auth, PDF reader, chat, quiz, notes, timetable, widgets                                                  | Full student journey works on iOS + Android                                    |
-| **21** | Desktop (Electron)            |               ⏳ Pending                | Offline SQLite, PDF cache, background sync, auto-updater                                                 | Full offline study session works without internet                              |
-| **22** | PWA + Offline (Web)           |               ⏳ Pending                | `@serwist/next`, caching tiers, IndexedDB outbox                                                         | Web app installs and key flows work offline                                    |
-| **23** | Public Pages + SEO            |               ⏳ Pending                | Landing, pricing, about, JSON-LD, Open Graph, sitemap                                                    | Public pages indexed by Google with correct metadata                           |
-| **24** | Security Hardening            |               ⏳ Pending                | CORS, headers, rate limits, NDPA 2023, dependency scan                                                   | Security checklist cleared                                                     |
-| **25** | Observability + Monitoring    |               ⏳ Pending                | Sentry, PostHog, Better Uptime, structlog, keep-alive                                                    | Errors visible, events tracked, uptime alerting live                           |
-| **26** | Performance + Load Testing    |               ⏳ Pending                | Lighthouse, k6, EXPLAIN ANALYZE                                                                          | p95 API < 500ms; Lighthouse performance > 90                                   |
-| **27** | Pre-Launch Checklist          |               ⏳ Pending                | Full checklist verification                                                                              | Every item checked                                                             |
-| **28** | Production Launch 🚀          |               ⏳ Pending                | DNS live, migrations applied, smoke tested                                                               | Real students using the app                                                    |
-| **29** | Post-Launch Iteration         |               ⏳ Pending                | Feature flags, DORA metrics, incident process                                                            | Sustainable delivery culture active                                            |
+Phase numbers describe the long-term roadmap. The [V1 acceptance ledger](v1-stabilization-stage-5-2026-11-27.md#v1-acceptance-ledger) records current implementation, local evidence and release gates. Phase 10A covers the Home dashboard. Phase 10B covers the PDF Reader.
+
+|    #    | Phase                         |                        Status                         | What Gets Built                                                                                          | Gate Before Continuing                                                         |
+| :-----: | ----------------------------- | :---------------------------------------------------: | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+|  **0**  | Local Dev Environment         |           Source fixes; live gates pending            | Every developer runs the full stack locally                                                              | All services start without errors                                              |
+|  **1**  | Monorepo Scaffold + CI        |           Source fixes; live gates pending            | Repo structure, turbo.json, git hooks, PR templates, blocking CI                                         | CI passes on an empty repo push                                                |
+|  **2**  | Secrets + Config              |           Source fixes; live gates pending            | `.env.example`, Pydantic BaseSettings, `@t3-oss/env-nextjs`, per-env isolation                           | App refuses to start with missing vars                                         |
+|  **3**  | Environments Wired            |           Source fixes; live gates pending            | Local, staging, production Supabase + Vercel + Render deployment                                         | Staging URL is reachable; `/health/ready` returns 200                          |
+|  **4**  | Database Foundation           |               Testing; DB gates passed                | All migrations, RLS policies, enums, indexes, seed data, 50 tables, 3-pool hybrid search, credit ledger  | `supabase db reset` succeeds locally; migrations apply cleanly to staging      |
+|  **5**  | Document Ingestion Engine     |           Source fixes; live gates pending            | R2 storage, PyMuPDF, PDF pipeline, `gemini-embedding-2` (1536d) HNSW — multi-format, ARQ worker pipeline | A PDF can be uploaded and fully indexed via pytest API test                    | <!-- [DIM 1536] --> |
+| **6A**  | AI Engine Foundation          |           Source fixes; live gates pending            | Groq/Google/OpenRouter failover, 1536d vector search, basic SSE, guard, acronym normalizer               | Streamed AI response over a document works via pytest API test                 | <!-- [DIM 1536] --> |
+| **6B**  | AI Engine Advanced            |           Source fixes; live gates pending            | Hybrid RAG (FTS+Trigram+RRF), tools.py, multi-turn loop, AI skills, ZDR, Whisper                         | All tools callable by LLM; agentic loop works with 5 turns                     |
+|  **7**  | Auth Backend                  |           Implemented / hosted Auth pending           | JWKS, JWT validation, RBAC role guards, per-client API keys                                              | `GET /auth/me` returns correct user on staging; role guards reject wrong roles |
+|  **8**  | Walking Skeleton Web UI       |            Testing: staging slice pending             | Thin auth + upload + chat — proves all 3 engines together                                                | Student signs up, uploads a doc, gets an AI response — on staging              |
+|  **9**  | Design System + App Shell     |        Library verified; app integration gated        | OKLCH tokens, atomic components, 3 themes, navigation                                                    | Core screens navigable with real design                                        |
+| **10A** | Student Home (Web)            | Implemented / hosted cross-feature acceptance pending | Profile-scoped recents, agenda, conversation entry and study activity                                    | A new student sees authorized materials and timetable                          |
+| **10B** | PDF Reader (Web)              |     Locally verified / hosted and device pending      | 4-layer virtualized reader, highlights, AI sidebar, snip-to-chat                                         | Student opens, reads, highlights, and Snips to Chat                            |
+| **11**  | AI Chat Interface (Web)       |    Locally verified / hosted and academic pending     | `assistant-ui`, streaming, `<BranchPicker />`, voice, generative UI skills                               | Student chats with the AI; branch navigation works                             |
+| **12**  | Learn Mode (Web)              |                   Deferred from V1                    | Section outline, explanations, check questions, mastery ring                                             | Student studies a section and answers recall checks                            |
+| **13**  | Quiz System (Web)             |    Locally verified / hosted and academic pending     | Async ARQ job, 5 formats, timed interface, results, share card                                           | Student generates and completes a quiz                                         |
+| **14**  | Notes (Web)                   |                   Deferred from V1                    | Tiptap editor, idb-keyval offline, sync-on-reconnect                                                     | Student writes, edits, and syncs a note                                        |
+| **15**  | Timetable + Dashboard (Web)   |        Implemented / see V1 acceptance ledger         | Schedule engine, home page, recents carousel, tasks list                                                 | Home page shows real timetable and recent activity                             |
+| **16**  | Portals                       |        Implemented / hosted Governance pending        | Lecturer submission, admin management, super admin                                                       | Lecturer submits → admin approves → document enters ingestion                  |
+| **17**  | Settings + Profile + Feedback |    Implemented / hosted and privacy review pending    | Profile, preferences, session management, CSAT, feedback triage                                          | Student updates profile and theme; feedback lands in admin                     |
+| **18**  | Credits + Payments            |  Chat ledger implemented / payment decision pending   | Double-entry credit ledger, Paystack, Flutterwave                                                        | Student purchases credits and spends them on AI                                |
+| **19**  | Email System                  |                      ⏳ Pending                       | Resend, React Email templates, ARQ worker queue                                                          | Welcome email arrives after signup                                             |
+| **20**  | Mobile (Expo)                 |                   Deferred from V1                    | Auth, PDF reader, chat, quiz, notes, timetable, widgets                                                  | Full student journey works on iOS + Android                                    |
+| **21**  | Desktop (Electron)            |                   Deferred from V1                    | Offline SQLite, PDF cache, background sync, auto-updater                                                 | Full offline study session works without internet                              |
+| **22**  | PWA + Offline (Web)           |                      ⏳ Pending                       | `@serwist/next`, caching tiers, IndexedDB outbox                                                         | Web app installs and key flows work offline                                    |
+| **23**  | Public Pages + SEO            |                      ⏳ Pending                       | Landing, pricing, about, JSON-LD, Open Graph, sitemap                                                    | Public pages indexed by Google with correct metadata                           |
+| **24**  | Security Hardening            |                      ⏳ Pending                       | CORS, headers, rate limits, NDPA 2023, dependency scan                                                   | Security checklist cleared                                                     |
+| **25**  | Observability + Monitoring    |                      ⏳ Pending                       | Sentry, PostHog, Better Uptime, structlog, keep-alive                                                    | Errors visible, events tracked, uptime alerting live                           |
+| **26**  | Performance + Load Testing    |                      ⏳ Pending                       | Lighthouse, k6, EXPLAIN ANALYZE                                                                          | p95 API < 500ms; Lighthouse performance > 90                                   |
+| **27**  | Pre-Launch Checklist          |                      ⏳ Pending                       | Full checklist verification                                                                              | Every item checked                                                             |
+| **28**  | Production Launch 🚀          |                      ⏳ Pending                       | DNS live, migrations applied, smoke tested                                                               | Real students using the app                                                    |
+| **29**  | Post-Launch Iteration         |                      ⏳ Pending                       | Feature flags, DORA metrics, incident process                                                            | Sustainable delivery culture active                                            |
 
 ---
 
@@ -1322,20 +1325,20 @@ Windows follow-up: fix rendering under Uvicorn's reload selector loop; the user 
 
 ---
 
-## 🏠 PHASE 10 — Home Page (Student Daily Hub)
+## 🏠 PHASE 10A — Home Page (Student Daily Hub)
 
 > 📖 See implementation_plan.md § Home Page — Student Daily Hub (L2886)
 > ⚠️ Note: This phase should be built before PDF Reader and AI Chat
 
-### 10.1 Layout & Navigation Shell
+### 10A.1 Layout & Navigation Shell
 
 - [x] Implement app shell sidebar layout for web (collapsible).
-- [x] Implement the user-approved responsive mobile navigation, including Learn and Home study-tool links; account access uses the profile menu. This supersedes the original fixed five-tab proposal.
+- [x] Implement the user-approved responsive mobile navigation, including Home study-tool links and Learn only in explicit demo mode; account access uses the profile menu. This supersedes the original fixed five-tab proposal.
 - [x] Implement the user-approved sidebar account/initials button with profile/settings/help/logout popup, superseding top-bar notification/profile icons.
 - [x] Implement active route highlighting in navigation.
 - [x] Implement auth/profile/onboarding guards; unauthenticated users go to `/login`.
 
-### 10.2 Home Page Components
+### 10A.2 Home Page Components
 
 - [x] Implement the approved greeting with student name; university/level details are available in the profile menu.
 - [x] Implement the approved five-column recent-document card grid with actual private PDF thumbnails, scoped browser caching and a labelled library fallback. This supersedes the original horizontal carousel.
@@ -1345,7 +1348,7 @@ Windows follow-up: fix rendering under Uvicorn's reload selector loop; the user 
 - [ ] Implement "Continue Studying" card (last read document + page)
 - [ ] Implement AI usage summary mini widget (credits used today)
 
-### 10.3 Data Fetching
+### 10A.3 Data Fetching
 
 - [ ] Server Component fetches: recent documents, timetable slots, pending tasks, study progress
 - [ ] Client Component fetches: credit balance (real-time via Supabase Realtime)
@@ -1353,18 +1356,18 @@ Windows follow-up: fix rendering under Uvicorn's reload selector loop; the user 
 - [x] Implement existing recent-document and schedule loading skeletons without certifying the planned server-component/Suspense aggregator above.
 - [x] Implement route error recovery plus recent-document/schedule error states with retry actions.
 
-### 10.4 Offline Support
+### 10A.4 Offline Support
 
 - [ ] Cache home page data in IndexedDB (idb-keyval) for offline rendering
 - [ ] Show "Offline" badge when navigator.onLine is false
 
-### 10.5 Verification
+### 10A.5 Verification
 
 - [ ] Pytest API: `GET /api/v1/home/dashboard` returns timezone-aware streak activity, owner tasks and university/level timetable occurrences
 - [ ] E2E Playwright: home page loads within 2s on staging
 - [ ] All 5 widgets render with real data on staging
 
-### 10.6 Library browsing — legacy UI refinement
+### 10A.6 Library browsing — legacy UI refinement
 
 28 October navigation/detail refinement: URL-persisted Recent/Courses/course selection, edge-to-edge course-panel dividers, legacy list and File Information layout with filled covers, fixed PDF action, request-bound desktop refresh, mobile pull-to-refresh, a chevron/code/title course header and navigation touch feedback shared with the Library back button. [Scope and local verification](library-navigation-and-details-2026-10-28.md); overall Testing and hosted gates remain open.
 
@@ -1387,7 +1390,7 @@ After the library work, resume assistant-ui improvements in the user-approved or
 
 ---
 
-## 📖 PHASE 10 — PDF Reader (Web)
+## 📖 PHASE 10B — PDF Reader (Web)
 
 11-14 November implementation: [original reader contracts](pdf-study-workspace-2026-11-11.md), [design refinement](pdf-reader-refinements-2026-11-14.md) and [current reading flow](pdf-reader-flow-2026-11-14.md). `/app/library/{id}/read` opens the actual authorized PDF with local PDF.js assets, selectable text, viewport windowing, desktop zoom/theme controls and saved page position. Desktop has bottom controls and resizable document study chat; mobile uses a docked action bar and Home's shared chat sheet. Text actions send directly; snips stage editable drafts. Owned supporting uploads supplement the PDF; retrieval and tool execution remain bound to the open document, with source metadata retained internally. Existing tables/RLS are reused without schema changes. Full Phase 10 remains open: hosted PDF/provider verification, native devices, performance budgets, within-page offsets, notes and Learn integration are not certified by local synthetic tests.
 
@@ -1395,7 +1398,7 @@ After the library work, resume assistant-ui improvements in the user-approved or
 
 **14 November user-approved refinement:** [current scope and verification](pdf-reader-refinements-2026-11-14.md). Remove highlights navigation and successful-save banners; fit 100% to the reading pane, widen/round mobile paper, and dock a shorter Snip / Page / Chat bar to the bottom/sides with top corners only, hide the mobile progress line and keep reading controls inside Page. The bar uses only Snip/Chat icons and a page counter; mobile header Help uses the legacy GIF guide. Preserve original PDF pixels in night mode. Desktop study chat has History/New icons only. Mobile reuses Home's actual bottom sheet, header and history rows, with document-scoped search. The normal composer accepts supporting PDF/PPTX/DOCX/text/images; uploaded sources are identified separately from PDF page citations. This supersedes the earlier rejection of general supporting attachments; catalog/tool scope and server-rendered snip provenance remain protected. Full Phase 10 stays open.
 
-### 10.1 4-Layer Virtualized Page Stack
+### 10B.1 4-Layer Virtualized Page Stack
 
 ```
 Layer 4: Completed-selection text actions + Snip to Chat (legacy actions restored 13 November)
@@ -1409,7 +1412,7 @@ Layer 1: High-DPI canvas (pdfjs-dist @ devicePixelRatio × 1.5)
 - [ ] Render scale formula: `zoom × min(2.0, devicePixelRatio)` for sharp footnotes at high zoom
 - [ ] Eye-care filters (sepia, warm, night mode via CSS filter)
 
-### 10.2 Text Interaction + Highlights (Full 10-Action Context Menu)
+### 10B.2 Text Interaction + Highlights (Full 10-Action Context Menu)
 
 - [ ] Text selection floating action popover + **Right-Click context menu** supporting all 10 actions:
   1. **Explain** (Socratic concept breakdown)
@@ -1425,13 +1428,13 @@ Layer 1: High-DPI canvas (pdfjs-dist @ devicePixelRatio × 1.5)
 - [ ] Persistent highlights saved to `document_highlights` (per-user, per-page, with bounding box coordinates as percentages so they scale correctly across zoom levels)
 - Color creation controls removed on 13 November; saved-highlight display/sidebar/footer navigation removed by user request on 14 November. Existing records are retained. Legacy Explain / Copy / More and Snip actions take priority. The text menu appears after selection completes; same-document snippets are rendered by the backend. See [reader action revision](pdf-study-workspace-2026-11-11.md#legacy-textsnip-actions-and-completed-selection-menu--13-november-2026).
 
-### 10.3 In-Reader AI Sidebar (Resizable Draggable Divider)
+### 10B.3 In-Reader AI Sidebar (Resizable Draggable Divider)
 
 - [ ] **Resizable sidebar**: Replace fixed-width (`w-96`) panel with dynamic `sidebarWidth` state and a vertical draggable split-pane divider handle between the PDF canvas and AI panel
 - [ ] **Chat tab** — full AI chat scoped strictly to this document (uses `rag_search` with `doc_id`, injecting document metadata title/author/course)
 - [ ] **Learn Mode tab** — document section outline + recall checks (Phase 12)
 
-### 10.4 Reading Progress + Snip-to-Chat
+### 10B.4 Reading Progress + Snip-to-Chat
 
 - [ ] Progress saved every 30s: `PATCH /api/library/{doc_id}/progress {page, offset}`
 - [ ] Opens PDF at last-read page on return
@@ -1629,20 +1632,22 @@ Following explicit user approval, Supabase CLI applied `20261026100000_quiz_life
 
 ## 🗓️ PHASE 15 — Timetable + Student Dashboard
 
+The V1 Planner loads the institution's weekly schedule from FastAPI. Planner and Home use the authenticated institution and level, active academic term and date-effective classes. Governance publishes and removes timetable entries. See the [Stage 5 results](v1-stabilization-stage-5-2026-11-27.md#timetable-and-product-integration). Tasks and Streaks remain available pending a founder decision.
+
 2 November 2026 implementation slice: student task CRUD, task favorites, the recurring timetable read/admin CRUD APIs, a task manager inside one Settings-sized Study Planner modal, and a completed-task streak heatmap are implemented. The modal uses `/app?modal=planner&tab=tasks` or `/app?modal=planner&tab=timetable`; separate Tasks/Timetable navigation entries are omitted. The API is versioned under `/api/v1`; student task changes derive user/university scope from the verified API identity. Streak activity follows the selected browser IANA timezone and reflects completed tasks only; actual study duration is not recorded. `NEXT_PUBLIC_DEMO_MODE` defaults to `false`. The new timetable columns and task favorite field are in a mirrored migration. API tests, migration application, staging/device journeys and the full Home aggregator (including recents) remain open.
 
 ### 15.1 Backend Timetable & Dashboard APIs (`apps/api/app/routers/academic.py`)
 
 - [x] Student timetable occurrences: `GET /api/v1/timetable` (bounded dates, verified university and level)
 - [x] University-admin timetable CRUD: `/api/v1/admin/timetables`
-- [~] `GET /api/v1/home/dashboard` returns tasks, recurring class occurrences, timezone-aware task activity and current streak; student identity, recent documents/chats, and the <150ms full-home target remain open.
+- [x] `GET /api/v1/home/dashboard` returns scoped tasks, class occurrences, timezone-aware activity and streak. Home loads student identity, recent documents and Chat history independently. Hosted load and latency remain open.
 - [x] Student task CRUD: `GET|POST /api/v1/tasks`, `GET|PATCH|DELETE /api/v1/tasks/{id}`; completion accepts the desired boolean state. Independent active/completed pages use `GET /api/v1/tasks/page`; legacy array reads remain compatible.
 - [ ] Upcoming class/exam context injected into AI system prompt (via `get_timetable` tool)
 
 ### 15.2 Timetable UI & Student Dashboard (`apps/web/components/shell/planner-modal.tsx`, `apps/web/components/shell/tasks-modal-view.tsx`)
 
 - [x] Add typed `start_time_local`, `end_time_local` and optional effective date bounds while retaining legacy `time_slot`/`start_time` values.
-- [ ] Weekly timetable view and university-admin editor: deferred by the user on 5 November 2026; the Timetable tab retains its Coming Soon state.
+- [x] The weekly student view replaces the Planner placeholder. The existing Governance workspace publishes classes and keeps their history when removing them. Hosted acceptance remains open.
 - [x] One Settings-sized Study Planner modal contains Timetable and Tasks tabs (`/app?modal=planner&tab=timetable|tasks`); the Home activity card opens the matching tab and closing restores the previous URL state.
 - [x] Home activity tabs use the same server-resolved class occurrences and support optimistic task completion.
 - [ ] `exam_restrictions` — time-locked windows that disable AI assistance during exams

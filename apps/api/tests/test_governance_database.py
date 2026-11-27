@@ -2,7 +2,7 @@
 
 import os
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 from uuid import UUID, uuid4
@@ -10,11 +10,13 @@ from uuid import UUID, uuid4
 import asyncpg
 import pytest
 from fastapi import HTTPException
+from httpx import ASGITransport, AsyncClient
 
 from app.core.config import settings
 from app.core.dependencies import UserContext
 from app.engines import governance as service
 from app.models.governance import Command
+from app.routers import academic
 
 pytestmark = [pytest.mark.live, pytest.mark.asyncio]
 ROOT = Path(__file__).resolve().parents[3]
@@ -29,7 +31,6 @@ def enable_governance(monkeypatch):
 async def auth_client(conn, monkeypatch, uid, email):
     import jwt
     from fastapi import FastAPI
-    from httpx import ASGITransport, AsyncClient
 
     from app.core import dependencies
     from app.routers import auth
@@ -46,8 +47,10 @@ async def auth_client(conn, monkeypatch, uid, email):
 
     monkeypatch.setattr(auth, "get_db_connection", database)
     monkeypatch.setattr(dependencies, "get_db_connection", database)
+    monkeypatch.setattr(academic, "get_db_connection", database)
     app = FastAPI()
     app.include_router(auth.router, prefix="/api/v1")
+    app.include_router(academic.router, prefix="/api/v1")
     token = jwt.encode(
         {
             "sub": str(uid),
@@ -84,7 +87,7 @@ async def governance_database():
         pytest.fail("Only the isolated loopback pansgpt_governance_test database is accepted")
     conn = await asyncpg.connect(url, statement_cache_size=0)
     # Each test rolls back its synthetic records, including immutable audit events.
-    tx = conn.transaction()
+    tx = conn.transaction(isolation="repeatable_read")
     await tx.start()
     try:
         yield conn
@@ -703,4 +706,139 @@ async def test_semester_rollover_changes_student_schedule_without_deleting_histo
     assert (
         await conn.fetchval("SELECT current_level::text FROM public.users WHERE id=$1", student.id)
         == "400"
+    )
+
+
+async def test_student_timetable_and_home_read_current_governance_schedule(
+    governance_database: asyncpg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conn = governance_database
+    senior = await seed(conn)
+    student = await seed(conn, "student", university=senior.university_id)
+    foreign = await seed(conn, "student")
+
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> datetime:
+            return datetime(2026, 11, 29, 23, 30, tzinfo=UTC).astimezone(tz)
+
+    monkeypatch.setattr(academic, "datetime", FrozenDateTime)
+    term_fields = {"academic_session": "2026/2027", "semester": "first"}
+    await command(conn, senior, "terms", fields=term_fields)
+    base = {
+        **term_fields,
+        "course_code": "PCL 401",
+        "course_title": "Lecture",
+        "level": "400",
+        "day": "Monday",
+        "start_time": "09:00",
+        "end_time": "11:00",
+    }
+    first = await command(conn, senior, "timetable", fields=base)
+    await command(
+        conn,
+        senior,
+        "timetable",
+        fields={**base, "course_code": "PCL 402", "course_title": "Lab", "semester": "second"},
+    )
+    await command(
+        conn,
+        senior,
+        "timetable",
+        fields={**base, "course_code": "PCL 403", "level": "500"},
+    )
+    await conn.execute(
+        """INSERT INTO public.timetables(
+             university_id, level, day, course_code, course_title, time_slot, start_time, end_time,
+             effective_from, effective_until
+           ) VALUES($1, '400', 'Monday', 'PCL 404', 'Legacy review', '09:30 - 10:00', '09:30', '10:00',
+             '2026-11-30', '2026-11-30')""",
+        senior.university_id,
+    )
+    query = "/api/v1/timetable?start_date=2026-11-30&end_date=2026-12-07"
+
+    async def schedule(client: AsyncClient) -> list[tuple[str, str, str]]:
+        reply = await client.get(query)
+        assert reply.status_code == 200, reply.text
+        assert reply.headers["cache-control"] == "private, no-store"
+        return [(row["date"], row["course_code"], row["time_slot"]) for row in reply.json()]
+
+    async with auth_client(conn, monkeypatch, student.id, student.email) as client:
+        assert await schedule(client) == [
+            ("2026-11-30", "PCL 401", "09:00 - 11:00"),
+            ("2026-11-30", "PCL 404", "09:30 - 10:00"),
+            ("2026-12-07", "PCL 401", "09:00 - 11:00"),
+        ]
+        home = await client.get("/api/v1/home/dashboard?timezone=Africa/Lagos")
+        assert home.status_code == 200, home.text
+        assert home.json()["today"] == "2026-11-30"
+        assert home.json()["timetable"][0]["course_code"] == "PCL 401"
+        assert home.json()["timetable"][0]["venue"] is None
+
+        entry = next(
+            row for row in (await listing(conn, senior, "timetable")).items if row.id == first.id
+        )
+        await command(
+            conn,
+            senior,
+            "timetable",
+            "update",
+            {**base, "start_time": "08:00", "end_time": "09:00", "venue": "Lab B"},
+            entry,
+        )
+        assert (await schedule(client))[0] == ("2026-11-30", "PCL 401", "08:00 - 09:00")
+        entry = next(
+            row for row in (await listing(conn, senior, "timetable")).items if row.id == first.id
+        )
+        await command(conn, senior, "timetable", "delete", row=entry)
+        assert await schedule(client) == [("2026-11-30", "PCL 404", "09:30 - 10:00")]
+        assert await conn.fetchval(
+            "SELECT deleted_at FROM public.timetables WHERE id=$1", UUID(first.id)
+        )
+        term = (await listing(conn, senior, "terms")).items[0]
+        await command(conn, senior, "terms", "update", {**term_fields, "semester": "second"}, term)
+        assert (await schedule(client))[0] == ("2026-11-30", "PCL 402", "09:00 - 11:00")
+        term = (await listing(conn, senior, "terms")).items[0]
+        await command(
+            conn, senior, "terms", "update", {**term_fields, "academic_session": "2027/2028"}, term
+        )
+        assert await schedule(client) == [("2026-11-30", "PCL 404", "09:30 - 10:00")]
+
+    async with auth_client(conn, monkeypatch, foreign.id, foreign.email) as client:
+        assert await schedule(client) == []
+
+
+async def test_timetable_can_repeat_across_terms_and_replace_removed_class(
+    governance_database: asyncpg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conn = governance_database
+    senior = await seed(conn)
+    base = {
+        "academic_session": "2026/2027",
+        "semester": "first",
+        "course_code": "PCL 401",
+        "course_title": "Lecture",
+        "level": "400",
+        "day": "Monday",
+        "start_time": "09:00",
+        "end_time": "10:00",
+    }
+    first = await command(conn, senior, "timetable", fields=base)
+    second = await command(conn, senior, "timetable", fields={**base, "semester": "second"})
+    entry = next(
+        row for row in (await listing(conn, senior, "timetable")).items if row.id == first.id
+    )
+    await command(conn, senior, "timetable", "delete", row=entry)
+    replacement = await command(conn, senior, "timetable", fields=base)
+    assert len({first.id, second.id, replacement.id}) == 3
+    assert {row.id for row in (await listing(conn, senior, "timetable")).items} == {
+        replacement.id,
+        second.id,
+    }
+    path = f"/api/v1/admin/timetables/{replacement.id}"
+    async with auth_client(conn, monkeypatch, senior.id, senior.email) as client:
+        assert (await client.delete(path)).status_code == 204
+        assert (await client.delete(path)).status_code == 404
+    assert await conn.fetchval(
+        "SELECT deleted_at FROM public.timetables WHERE id=$1", UUID(replacement.id)
     )

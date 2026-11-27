@@ -6,6 +6,7 @@ import {
   MessageSquare,
   ClipboardList,
 } from "lucide-react";
+import { env } from "@/env";
 
 export const destinations = [
   { href: "/app", label: "Home", icon: Home, description: "Your study workspace" },
@@ -32,7 +33,7 @@ type Destination = {
 };
 export const mobileDestinations: readonly Destination[] = destinations.flatMap<Destination>(
   (item) =>
-    item.href === "/app/library"
+    item.href === "/app/library" && env.NEXT_PUBLIC_DEMO_MODE === "true"
       ? [
           item,
           {

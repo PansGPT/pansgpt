@@ -126,7 +126,7 @@ export default function LearnPage(): React.ReactElement {
           <ArrowLeft size={20} aria-hidden="true" />
         </Link>
 
-        <h1 className="learn-mobile-topbar-title">Learn</h1>
+        <h1 className="learn-mobile-topbar-title">Learn preview</h1>
 
         <div className="learn-desktop-search">
           <Search size={15} className="learn-search-icon" aria-hidden="true" />

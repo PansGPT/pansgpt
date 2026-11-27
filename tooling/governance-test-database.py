@@ -47,7 +47,7 @@ async def main() -> None:
                 '20260906090002_identity_and_tenancy.sql':['universities','academic_terms','users','invitations'],
                 '20260906090003_content_and_ingestion.sql':['documents'],
                 '20260906090005_ai_and_chat.sql':['ai_telemetry'],
-                '20260906090006_academic_operations_and_notes.sql':['timetables','course_knowledge','exam_restrictions','system_settings','system_settings_history','audit_logs'],
+                '20260906090006_academic_operations_and_notes.sql':['timetables','student_tasks','course_knowledge','exam_restrictions','system_settings','system_settings_history','audit_logs'],
                 '20260911010001_phase4_database_foundation_complete.sql':['exam_timetables','support_tickets','support_ticket_replies'],
             }
             for name,tables in files.items():
@@ -61,7 +61,9 @@ async def main() -> None:
             await conn.execute((MIGRATIONS/'20261020091000_durable_ingestion.sql').read_text(encoding='utf-8'))
             await conn.execute((MIGRATIONS/'20261020095000_invitation_redemption.sql').read_text(encoding='utf-8'))
             await conn.execute('GRANT SELECT,INSERT,UPDATE,DELETE ON public.invitations TO authenticated')
+            await conn.execute((MIGRATIONS/'20261102120000_student_activity_and_timetable_contracts.sql').read_text(encoding='utf-8'))
             await conn.execute((MIGRATIONS/'20261113120000_administrative_governance.sql').read_text(encoding='utf-8'))
+            await conn.execute((MIGRATIONS/'20261127120000_scope_live_timetable_uniqueness.sql').read_text(encoding='utf-8'))
         print('Prepared isolated governance schema from canonical table DDL and governance migration.')
     finally:
         await conn.close()

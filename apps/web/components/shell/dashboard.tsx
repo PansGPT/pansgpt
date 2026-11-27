@@ -179,7 +179,11 @@ export function StudyDashboard(): React.ReactElement {
   const [preview, setPreview] = useState<string | null>(null);
   const [taskActionError, setTaskActionError] = useState(false);
   const [pressedDestination, setPressedDestination] = useState<string | null>(null);
-  const sampleRecent = !data.loading && !data.recentError && !data.recent.length;
+  const sampleRecent =
+    env.NEXT_PUBLIC_DEMO_MODE === "true" &&
+    !data.loading &&
+    !data.recentError &&
+    !data.recent.length;
   const recentCards = sampleRecent
     ? sampleDocuments.map((document, index) => ({
         updated_at: `${today}T12:00:00`,
@@ -400,28 +404,30 @@ export function StudyDashboard(): React.ReactElement {
           </div>
         )}
       </section>
-      <section aria-labelledby="learn-title" className="dashboard-learn-section">
-        <div className="dashboard-section-heading">
-          <h2 id="learn-title">
-            <BookOpen size={20} aria-hidden="true" />
-            Learn
-          </h2>
-          <Link href="/app/learn">
-            See all
-            <ChevronRight size={17} aria-hidden="true" />
-          </Link>
-        </div>
-        <div className="learn-cards-container is-grid-view">
-          {learnArticles.slice(0, 4).map((article) => (
-            <LearnCard
-              key={article.slug}
-              article={article}
-              isBookmarked={bookmarkedSlugs.has(article.slug)}
-              onBookmarkToggle={toggleBookmark}
-            />
-          ))}
-        </div>
-      </section>
+      {env.NEXT_PUBLIC_DEMO_MODE === "true" && (
+        <section aria-labelledby="learn-title" className="dashboard-learn-section">
+          <div className="dashboard-section-heading">
+            <h2 id="learn-title">
+              <BookOpen size={20} aria-hidden="true" />
+              Learn preview
+            </h2>
+            <Link href="/app/learn">
+              See all
+              <ChevronRight size={17} aria-hidden="true" />
+            </Link>
+          </div>
+          <div className="learn-cards-container is-grid-view">
+            {learnArticles.slice(0, 4).map((article) => (
+              <LearnCard
+                key={article.slug}
+                article={article}
+                isBookmarked={bookmarkedSlugs.has(article.slug)}
+                onBookmarkToggle={toggleBookmark}
+              />
+            ))}
+          </div>
+        </section>
+      )}
       <section aria-labelledby="upcoming-events-title">
         <div className="dashboard-section-heading">
           <h2 id="upcoming-events-title">

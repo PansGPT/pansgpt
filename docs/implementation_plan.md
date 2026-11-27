@@ -354,6 +354,8 @@ It targets **students**, **lecturers**, and **university administrators** at mul
 
 ### 🗂️ Sections Tracker
 
+These checkmarks record design coverage. Use the [V1 acceptance ledger](v1-stabilization-stage-5-2026-11-27.md#v1-acceptance-ledger) for implementation and release status. Learn Mode, standalone Notes, native mobile and desktop are outside V1. Tasks and Streaks remain implemented and available while the founders consider deferral.
+
 - [x] **Section 1: Stack Decisions**
 - [x] **Section 2: System Architecture**
 - [x] **Section 3: Auth**
@@ -4879,6 +4881,8 @@ DELETE /api/notes/{note_id}              ← Delete note
 ---
 
 ## ✅ SECTION 13 — TIMETABLE & EXAMINATION SCHEDULE SYSTEM
+
+**V1 implementation.** The existing Planner shows a Monday-to-Sunday recurrence view, with Today and previous/next week navigation. FastAPI uses the authenticated institution and student level, current academic session and semester, effective date bounds and live rows. Existing termless timetable rows retain their date-based behavior. Days follow the browser calendar as in Home. Class times are the local wall times published by the institution. Governance edits reach the next student fetch. Historical term calendars, personalized scheduling and AI timetable extraction remain roadmap items. See the [Stage 5 evidence](v1-stabilization-stage-5-2026-11-27.md#timetable-and-product-integration).
 
 > **Product Stance**: **The Institutional Academic & Examination Schedule Engine**  
 > PansGPT provides a comprehensive dual-schedule architecture combining the **Weekly Class Timetable** (daily lectures, labs, and tutorials) with the **Examination Timetable** (dated exam papers, venues, seatings, and paper types). The system features an **AI Vision & Document Ingestion Engine** that parses raw PDF documents and image screenshots/photos directly into structured schedules with an interactive side-by-side **Review & Confirm UI**, completely eliminating manual data entry.

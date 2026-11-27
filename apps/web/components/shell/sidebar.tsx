@@ -12,6 +12,7 @@ import { useChatDraft } from "./chat-draft";
 import type { ChatSessionSummary } from "@/lib/chat-sessions";
 import { chatSessionUrl, newChatUrl } from "@/lib/chat-navigation";
 import { ConversationHistoryRow } from "./conversation-history-row";
+import { env } from "@/env";
 
 export function SidebarLinks({
   close,
@@ -34,7 +35,7 @@ export function SidebarLinks({
   function press(href: string): void {
     if (mobile) setPressed({ href, pathname });
   }
-  const examples = !loading && !error && !chats.length;
+  const examples = env.NEXT_PUBLIC_DEMO_MODE === "true" && !loading && !error && !chats.length;
   const pinned = chats.filter((chat) => chat.is_pinned);
   const recent = chats.filter((chat) => !chat.is_pinned);
   const chatRow = (chat: ChatSessionSummary) => (
@@ -159,8 +160,10 @@ export function SidebarLinks({
                 />
               </div>
             ))
-          ) : (
+          ) : chats.length ? (
             recent.slice(0, expanded ? 30 : 6).map(chatRow)
+          ) : (
+            <p className="shell-sidebar-hint">No chats yet.</p>
           )}
           {!loading && !error && (examples ? exampleChats.length : recent.length) > 6 && (
             <button

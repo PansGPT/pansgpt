@@ -107,11 +107,16 @@ async def _load_occurrences(
     if user.current_level not in {"100", "200", "300", "400", "500", "600"}:
         return []
     rows = await conn.fetch(
-        f"SELECT {TIMETABLE_SELECT} FROM public.timetables "
-        "WHERE university_id = $1 AND level = $2::university_level "
+        f"SELECT {TIMETABLE_SELECT} FROM public.timetables AS schedule "
+        "WHERE university_id = $1 AND level = $2::university_level AND deleted_at IS NULL "
+        "AND ((academic_session IS NULL AND semester IS NULL) OR EXISTS ("
+        "SELECT 1 FROM public.academic_terms AS term WHERE term.university_id = schedule.university_id "
+        "AND (schedule.academic_session IS NULL OR term.academic_session = schedule.academic_session) "
+        "AND (schedule.semester IS NULL OR term.semester = schedule.semester))) "
         "AND (effective_from IS NULL OR effective_from <= $4) "
         "AND (effective_until IS NULL OR effective_until >= $3) "
-        "ORDER BY day, start_time_local NULLS LAST, time_slot, course_code;",
+        "ORDER BY day, COALESCE(to_char(start_time_local, 'HH24:MI'), start_time, time_slot), "
+        "course_code, id;",
         university_id,
         user.current_level,
         start_date,
@@ -493,6 +498,7 @@ async def admin_list_timetables(
                 raise HTTPException(503, "Timetables are temporarily unavailable.")
             rows = await conn.fetch(
                 f"SELECT {TIMETABLE_SELECT} FROM public.timetables WHERE university_id = $1 "
+                "AND deleted_at IS NULL "
                 "AND ($2::university_level IS NULL OR level = $2::university_level) "
                 "ORDER BY level, day, start_time_local NULLS LAST, time_slot, course_code;",
                 target,
@@ -590,7 +596,7 @@ async def admin_update_timetable(
                 raise HTTPException(503, "The timetable entry could not be updated.")
             existing = await conn.fetchrow(
                 "SELECT university_id::text, start_time_local, end_time_local, effective_from, "
-                "effective_until FROM public.timetables WHERE id = $1;",
+                "effective_until FROM public.timetables WHERE id = $1 AND deleted_at IS NULL;",
                 entry_id,
             )
             if existing is None:
@@ -619,7 +625,7 @@ async def admin_update_timetable(
             row = await conn.fetchrow(
                 "UPDATE public.timetables SET "
                 + ", ".join(assignments)
-                + f" WHERE id = $1 AND university_id = $2 RETURNING {TIMETABLE_SELECT};",
+                + f" WHERE id = $1 AND university_id = $2 AND deleted_at IS NULL RETURNING {TIMETABLE_SELECT};",
                 *values,
             )
     except HTTPException:
@@ -643,13 +649,15 @@ async def admin_delete_timetable(
             if conn is None:
                 raise HTTPException(503, "The timetable entry could not be deleted.")
             existing = await conn.fetchrow(
-                "SELECT university_id::text FROM public.timetables WHERE id = $1;", entry_id
+                "SELECT university_id::text FROM public.timetables WHERE id = $1 AND deleted_at IS NULL;",
+                entry_id,
             )
             if existing is None:
                 raise HTTPException(404, "Timetable entry not found.")
             target = _admin_university(user, existing["university_id"])
             deleted = await conn.fetchval(
-                "DELETE FROM public.timetables WHERE id = $1 AND university_id = $2 RETURNING id;",
+                "UPDATE public.timetables SET deleted_at = now(), updated_at = now() "
+                "WHERE id = $1 AND university_id = $2 AND deleted_at IS NULL RETURNING id;",
                 entry_id,
                 target,
             )

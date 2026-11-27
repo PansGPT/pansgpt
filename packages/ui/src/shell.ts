@@ -23,4 +23,10 @@ export type { ThemeName } from "./components/theme";
 export { UserInitialsAvatar } from "./components/user-initials-avatar";
 export { DatePickerCalendar } from "./components/date-picker-calendar";
 export { CollapsibleRoot, CollapsibleTrigger, CollapsibleContent } from "./components/collapsible";
-export { localTodayIso, addDateDays, parseDateOnly, formatDateOnly } from "./components/date-utils";
+export {
+  localTodayIso,
+  addDateDays,
+  dateWeekDays,
+  parseDateOnly,
+  formatDateOnly,
+} from "./components/date-utils";

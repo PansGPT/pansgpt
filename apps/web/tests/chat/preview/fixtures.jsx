@@ -3,7 +3,10 @@ import { useTheme, localTodayIso, addDateDays } from "@pansgpt/ui/shell";
 const params = new URLSearchParams(location.search);
 const initialState = params.get("state") || "sample";
 const DataContext = createContext(null);
-export const env = { NEXT_PUBLIC_API_URL: "http://127.0.0.1:4178", NEXT_PUBLIC_DEMO_MODE: "true" };
+export const env = {
+  NEXT_PUBLIC_API_URL: "http://127.0.0.1:4178",
+  NEXT_PUBLIC_DEMO_MODE: globalThis.__PREVIEW_DEMO_MODE__ ?? "true",
+};
 const fixtureToday = localTodayIso();
 const previewDocuments = globalThis.__PREVIEW_DOCUMENTS__ || [];
 const initialRole = globalThis.__PREVIEW_ACCOUNT__?.role || "student";

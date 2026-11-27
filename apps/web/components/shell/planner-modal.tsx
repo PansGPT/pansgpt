@@ -34,11 +34,34 @@ export function PlannerModal({
       className="dashboard-agenda-tabs planner-modal-tabs planner-modal-header-tabs"
       role="tablist"
       aria-label="Study planner"
+      onKeyDown={(event) => {
+        let next: PlannerTab;
+        switch (event.key) {
+          case "ArrowLeft":
+          case "ArrowRight":
+            next = tab === "tasks" ? "timetable" : "tasks";
+            break;
+          case "Home":
+            next = "timetable";
+            break;
+          case "End":
+            next = "tasks";
+            break;
+          default:
+            return;
+        }
+        event.preventDefault();
+        event.currentTarget
+          .querySelector<HTMLButtonElement>(`[data-planner-tab="${next}"]`)
+          ?.focus();
+        onTabChange(next);
+      }}
     >
       <button
         type="button"
         role="tab"
         aria-controls="planner-panel"
+        data-planner-tab="timetable"
         aria-selected={tab === "timetable"}
         tabIndex={tab === "timetable" ? 0 : -1}
         className="dashboard-agenda-tab"
@@ -50,6 +73,7 @@ export function PlannerModal({
         type="button"
         role="tab"
         aria-controls="planner-panel"
+        data-planner-tab="tasks"
         aria-selected={tab === "tasks"}
         tabIndex={tab === "tasks" ? 0 : -1}
         className="dashboard-agenda-tab"
@@ -127,19 +151,5 @@ export function PlannerModal({
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>
-  );
-}
-
-export function PlannerComingSoon({ tab }: { tab: PlannerTab }): React.ReactElement {
-  const Icon = tab === "tasks" ? ListTodo : CalendarDays;
-
-  return (
-    <div className="planner-coming-soon">
-      <span className="planner-coming-soon-icon" aria-hidden="true">
-        <Icon size={22} />
-      </span>
-      <h2>{tab === "tasks" ? "Tasks are coming soon" : "Timetable is coming soon"}</h2>
-      <p>We’re working on this section. Please check back soon.</p>
-    </div>
   );
 }

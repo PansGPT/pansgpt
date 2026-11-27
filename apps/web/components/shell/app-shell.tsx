@@ -23,7 +23,8 @@ import { MobileHomeChat } from "./mobile-home-chat";
 import { WorkspaceNavigationContext } from "./workspace-navigation";
 import type { SettingsSectionId } from "./settings/settings-types";
 import { SettingsModal } from "./settings/settings-modal";
-import { PlannerComingSoon, PlannerModal } from "./planner-modal";
+import { PlannerModal } from "./planner-modal";
+import { TimetableModalView } from "./timetable-modal-view";
 import { TasksModalView } from "./tasks-modal-view";
 import { PlannerModalProvider, type PlannerTab } from "./planner-modal-context";
 import { SupportWidget } from "./support-widget";
@@ -602,7 +603,7 @@ function Workspace({
                   }}
                 />
               ) : (
-                <PlannerComingSoon tab={plannerTab} />
+                <TimetableModalView />
               )}
             </div>
           </PlannerModal>

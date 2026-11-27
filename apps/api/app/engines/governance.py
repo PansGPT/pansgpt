@@ -1096,6 +1096,8 @@ async def mutate_academic(
             )
         if resource == "timetable":
             values["time_slot"] = f"{values['start_time']} - {values['end_time']}"
+            values["start_time_local"] = values["start_time"]
+            values["end_time_local"] = values["end_time"]
     elif resource == "restrictions":
         required(values, {"title", "level", "start_time", "end_time"})
         try:
@@ -1141,6 +1143,8 @@ async def mutate_academic(
     }
     if resource == "exams":
         casts.update(exam_date="::text::date", start_time="::text::time", end_time="::text::time")
+    elif resource == "timetable":
+        casts.update(start_time_local="::text::time", end_time_local="::text::time")
     elif resource == "restrictions":
         casts.update(start_time="::text::timestamptz", end_time="::text::timestamptz")
     keys = list(values)

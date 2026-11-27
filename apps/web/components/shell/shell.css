@@ -2907,40 +2907,101 @@
   flex: 1;
   flex-direction: column;
 }
-.planner-coming-soon {
-  display: flex;
-  min-height: 320px;
-  flex: 1;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  padding: 32px 20px;
-  text-align: center;
-}
-.planner-coming-soon-icon {
+.planner-timetable {
   display: grid;
-  width: 48px;
-  height: 48px;
-  place-items: center;
-  margin-bottom: 3px;
-  border: 1px solid var(--border-secondary);
-  border-radius: 14px;
-  background: var(--bg-tertiary);
-  color: var(--fg-brand-primary-600);
+  gap: 16px;
 }
-.planner-coming-soon h2 {
+.planner-timetable-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.planner-timetable h2,
+.planner-timetable h3,
+.planner-timetable p {
   margin: 0;
+}
+.planner-timetable h2 {
+  font-size: 17px;
+}
+.planner-timetable-week p,
+.planner-timetable-classes p {
+  color: var(--text-tertiary-600);
+  font-size: 13px;
+}
+.planner-timetable-actions {
+  display: flex;
+  gap: 6px;
+}
+.planner-timetable button {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--border-secondary);
+  border-radius: 8px;
+  background: var(--bg-secondary);
   color: var(--text-primary-900);
-  font-size: 16px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.planner-timetable-actions button {
+  min-width: 44px;
+}
+.planner-timetable button:hover,
+.planner-timetable button[aria-pressed="true"] {
+  background: var(--bg-tertiary);
+}
+.planner-timetable button[aria-pressed="true"] {
+  border-color: var(--fg-brand-primary-600);
   font-weight: 600;
 }
-.planner-coming-soon p {
-  max-width: 34ch;
+.planner-timetable button:focus-visible {
+  outline: 2px solid var(--fg-brand-primary-600);
+  outline-offset: 2px;
+}
+.planner-timetable-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+.planner-timetable-days button {
+  padding: 4px 0;
+}
+.planner-timetable-date {
+  font-size: 14px;
+}
+.planner-timetable-state {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 28px 12px;
+  text-align: center;
+  color: var(--text-tertiary-600);
+}
+.planner-timetable-classes {
+  display: grid;
+  gap: 8px;
   margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.planner-timetable-classes li {
+  display: grid;
+  grid-template-columns: minmax(86px, max-content) minmax(0, 1fr);
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--border-secondary);
+  border-radius: 10px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.planner-timetable-classes li > span {
   color: var(--text-tertiary-600);
   font-size: 12px;
-  line-height: 1.7;
+  font-variant-numeric: tabular-nums;
 }
 .planner-modal-tabs {
   display: flex;
