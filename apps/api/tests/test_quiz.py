@@ -3,6 +3,7 @@
 import json
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
@@ -29,6 +30,35 @@ from app.models.quiz import (
 def quiz_client_key(monkeypatch):
     monkeypatch.setattr(settings, "X_API_KEY_WEB", "quiz-test-client-key")
     monkeypatch.setattr(settings, "GROQ_SECONDARY_MODEL", settings.GROQ_FALLBACK_MODEL)
+
+
+def test_pharmacy_table_matrix_fixture_grades_correct_incorrect_and_unanswered():
+    dataset = json.loads(
+        (Path(__file__).parent / "fixtures" / "stabilization-quiz.json").read_text(encoding="utf-8")
+    )
+    case = next(item for item in dataset["cases"] if item["area"] == "Statement matrix")
+    statements = case["prompt"].split(": ", 1)[1].rstrip(".").split("; ")
+    q = Question(
+        id=uuid4(),
+        position=1,
+        question_type="statement_matrix",
+        prompt="Judge the claims against the supplied dissolution table.",
+        options=[
+            Option(id=letter, text=text) for letter, text in zip("ABCDE", statements, strict=True)
+        ],
+        points=5,
+        concept="Dissolution",
+    )
+    result = grade_question(
+        q,
+        AnswerKey(truth_values=dict(zip("ABCDE", case["expected"], strict=True))),
+        Answer(question_id=q.id, truth_values={"A": True, "B": True, "D": True, "E": False}),
+        case["reason"],
+        [],
+    )
+    assert [option.earned for option in result.option_grades] == [1, -1, 0, 1, 1]
+    assert result.earned == 2 and result.outcome == "partial"
+    assert percentage(result.earned, q.points) == 40
 
 
 async def test_configured_secondary_groq_is_tried_before_openrouter(monkeypatch):
@@ -354,7 +384,11 @@ async def test_written_model_must_grade_each_requested_question_once(monkeypatch
     response = generation.WireWrittenGrades(
         grades=[{"question_id": uuid4(), "marks": 2, "feedback": "Correct reference response"}]
     )
-    monkeypatch.setattr(generation, "complete", AsyncMock(return_value=response))
+
+    async def complete(system, rows, schema, *, validate):
+        return validate(response)
+
+    monkeypatch.setattr(generation, "complete", complete)
     with pytest.raises(ValueError, match="Incomplete"):
         await generation.grade_written([{"question_id": expected}])
 
@@ -506,6 +540,54 @@ async def test_quiz_completion_falls_back_to_compatible_json_and_validates_it(mo
     assert transport.await_args.kwargs["max_output_tokens"] == 3200
 
 
+async def test_written_grading_falls_back_when_valid_json_omits_a_question(monkeypatch):
+    first, second = uuid4(), uuid4()
+    first_grade = {"question_id": str(first), "marks": 2, "feedback": "Matches the rubric."}
+    second_grade = {"question_id": str(second), "marks": 1, "feedback": "Add the stated units."}
+    transport = AsyncMock(
+        side_effect=[
+            json.dumps({"grades": [first_grade]}),
+            json.dumps({"grades": [first_grade, second_grade]}),
+        ]
+    )
+    monkeypatch.setattr(generation, "routing_completion", transport)
+    monkeypatch.setattr(generation, "circuits", generation.ModelCircuits())
+    result = await generation.grade_written([{"question_id": first}, {"question_id": second}])
+    assert transport.await_count == 2
+    assert [(grade.question_id, grade.score) for grade in result.grades] == [
+        (first, 1),
+        (second, 0.5),
+    ]
+
+
+async def test_written_grading_fits_multiple_batches_without_truncating_answers(monkeypatch):
+    from app.engines.quiz_wire import WireWrittenGrades
+
+    rows = [
+        {"question_id": uuid4(), "reference": "r" * 3000, "answer": str(index) * 4000}
+        for index in range(10)
+    ]
+
+    async def complete(system, batch, schema, *, validate):
+        assert all(len(row["answer"]) == 4000 and len(row["reference"]) == 3000 for row in batch)
+        return validate(
+            WireWrittenGrades.model_validate(
+                {
+                    "grades": [
+                        {"question_id": row["question_id"], "marks": 1, "feedback": "Sample"}
+                        for row in batch
+                    ]
+                }
+            )
+        )
+
+    mock = AsyncMock(side_effect=complete)
+    monkeypatch.setattr(generation, "complete", mock)
+    result = await generation.grade_written(rows)
+    assert mock.await_count > 1
+    assert [grade.question_id for grade in result.grades] == [row["question_id"] for row in rows]
+
+
 async def test_batch_prompt_is_bounded_to_supplied_evidence(monkeypatch):
     candidate = generated()
     excerpts = [{"chunk_id": str(uuid4()), "excerpt": "x" * 1800} for _ in range(24)]
@@ -525,6 +607,8 @@ async def test_batch_prompt_is_bounded_to_supplied_evidence(monkeypatch):
     assert len(context["excerpts"]) == 4
     assert all(len(row["text"]) <= 700 for row in context["excerpts"])
     assert all(len(prompt) <= 180 for prompt in context["avoid"])
+    assert "absolute percentage-point change" in provider.await_args.args[0]
+    assert "relative percent change" in provider.await_args.args[0]
     assert provider.await_count == 1
 
 

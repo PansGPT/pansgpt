@@ -1,4 +1,9 @@
 import { z } from "zod";
+import {
+  quizAnswerSchema,
+  quizOptionId as optionId,
+  quizTruthValues as truthValues,
+} from "./quiz-answer";
 import type {
   QuizAnswer,
   QuizAttempt,
@@ -12,8 +17,7 @@ import type {
 } from "@pansgpt/types";
 
 const id = z.string().uuid();
-const optionId = z.enum(["A", "B", "C", "D", "E"]);
-const truthValues = z.partialRecord(optionId, z.boolean());
+export { quizAnswerSchema } from "./quiz-answer";
 const kind = z.enum([
   "objective",
   "multi_select",
@@ -30,14 +34,6 @@ export const quizQuestionSchema: z.ZodType<QuizQuestion> = z
     options: z.array(z.object({ id: optionId, text: z.string() }).strict()),
     points: z.number().positive(),
     concept: z.string(),
-  })
-  .strict();
-export const quizAnswerSchema: z.ZodType<QuizAnswer> = z
-  .object({
-    question_id: id,
-    selected_option_ids: z.array(optionId),
-    truth_values: truthValues,
-    text: z.string(),
   })
   .strict();
 const info = z.object({

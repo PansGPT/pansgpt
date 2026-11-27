@@ -204,6 +204,7 @@ async function setup(page, options = {}) {
     if (path.startsWith("/jobs/")) return json(job);
     if (path.endsWith("/answers")) {
       const data = req.postDataJSON();
+      if (options.beforeSave) await options.beforeSave(data);
       if (data.revision !== attempt.revision)
         return json({ detail: "This attempt changed in another tab. Reload before editing." }, 409);
       attempt.answers = data.answers;
@@ -223,6 +224,8 @@ async function setup(page, options = {}) {
       }
       attempt.status = "completed";
       attempt.result_id = result.id;
+      if (options.lostSubmitReply && state.submissions === 1)
+        return json({ detail: "Result reply was interrupted." }, 503);
       return json(result);
     }
     if (path.endsWith("/share"))
@@ -289,6 +292,56 @@ test("client navigation preserves a quiz answer before the autosave timer runs",
   await page.clock.runFor(600);
   await expect.poll(() => state.saves).toBe(1);
   expect(state.attempt.answers[0].selected_option_ids).toEqual(["B"]);
+});
+
+test("a same-tab reload recovers an unsaved answer and flags at the saved revision", async ({
+  page,
+}) => {
+  const state = await setup(page);
+  await page.clock.install();
+  await page.goto(`/app/quiz?attempt=${uid(3)}`);
+  const answer = page.getByRole("radio", { name: "B Pharmacology option B", exact: true });
+  await expect(answer).toBeVisible();
+  await page.clock.pauseAt(new Date(Date.now() + 1000));
+  await answer.check();
+  await page.getByRole("button", { name: "Flag for review" }).click();
+  expect(state.saves).toBe(0);
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.reload();
+  await expect(answer).toBeChecked();
+  await expect(page.getByRole("button", { name: "Flagged for review" })).toBeVisible();
+  await expect(page.getByText("Unsaved changes", { exact: true })).toBeVisible();
+  await page.clock.runFor(600);
+  await expect.poll(() => state.saves).toBe(1);
+  expect(state.attempt.flagged_ids).toEqual([uid(10)]);
+});
+
+test("an older autosave response keeps a newer edit marked unsaved", async ({ page }) => {
+  const releases = [];
+  const state = await setup(page, {
+    beforeSave: () => new Promise((resolve) => releases.push(resolve)),
+  });
+  await page.goto(`/app/quiz?attempt=${uid(3)}`);
+  await page.getByRole("radio", { name: "B Pharmacology option B", exact: true }).check();
+  await expect.poll(() => releases.length).toBe(1);
+  await page.getByRole("radio", { name: "C Pharmacology option C", exact: true }).check();
+  await page.getByRole("button", { name: "Next question" }).click();
+  releases[0]();
+  await expect(page.getByText("All changes saved", { exact: true })).toHaveCount(0);
+  await expect.poll(() => releases.length).toBe(2);
+  releases[1]();
+  await expect(page.getByText("All changes saved", { exact: true })).toBeVisible();
+  expect(state.attempt.answers[0].selected_option_ids).toEqual(["C"]);
+});
+
+test("a lost submit reply opens the result committed by the server", async ({ page }) => {
+  const state = await setup(page, { lostSubmitReply: true });
+  await page.goto(`/app/quiz?attempt=${uid(3)}`);
+  await page.getByRole("button", { name: "Question 5", exact: true }).click();
+  await page.getByRole("button", { name: "Finish quiz", exact: true }).click();
+  await page.getByRole("button", { name: "Submit answers", exact: true }).click();
+  await expect(page).toHaveURL(/result=/);
+  expect(state.submissions).toBe(1);
 });
 
 test("stopped generation can retry the same request without promising automatic retries", async ({

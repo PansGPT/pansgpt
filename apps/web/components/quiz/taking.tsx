@@ -183,18 +183,17 @@ export function QuizTaking({
   });
   const pending = useRef<Promise<void>>(Promise.resolve());
   const latest = useRef({ answers, flags });
-  useEffect(() => {
-    latest.current = { answers, flags };
-    if (
-      initial.status === "in_progress" &&
-      JSON.stringify([answers, flags]) !== saved.current.signature
-    )
-      rememberQuizDraft(draftScope, initial.id, {
-        revision: saved.current.revision,
-        answers,
-        flagged_ids: flags,
-      });
-  }, [answers, flags, draftScope, initial.id, initial.status]);
+  function edit(snapshot: { answers: QuizAnswer[]; flags: string[] }): void {
+    latest.current = snapshot;
+    setAnswers(snapshot.answers);
+    setFlags(snapshot.flags);
+    setSaveState("Unsaved changes");
+    rememberQuizDraft(draftScope, initial.id, {
+      revision: saved.current.revision,
+      answers: snapshot.answers,
+      flagged_ids: snapshot.flags,
+    });
+  }
   const mounted = useRef(true);
   const submitting = useRef(false);
   const autoSubmitted = useRef(false);
@@ -271,7 +270,19 @@ export function QuizTaking({
     const snapshot = latest.current;
     const signature = JSON.stringify([snapshot.answers, snapshot.flags]);
     const next = pending.current.then(async () => {
-      if (!mounted.current || signature === saved.current.signature) return;
+      if (!mounted.current) return;
+      if (signature === saved.current.signature) {
+        confirmQuizDraft(
+          draftScope,
+          initial.id,
+          saved.current.revision,
+          saved.current.revision,
+          signature
+        );
+        if (signature === JSON.stringify([latest.current.answers, latest.current.flags]))
+          setSaveState("All changes saved");
+        return;
+      }
       setSaveState("Saving your answers…");
       const previousRevision = saved.current.revision;
       const result = await api.save(
@@ -283,15 +294,20 @@ export function QuizTaking({
       saved.current = { revision: result.revision, signature };
       confirmQuizDraft(draftScope, initial.id, previousRevision, result.revision, signature);
       if (mounted.current) {
-        setSaveState("All changes saved");
+        setSaveState(
+          signature === JSON.stringify([latest.current.answers, latest.current.flags])
+            ? "All changes saved"
+            : "Unsaved changes"
+        );
         setError(null);
       }
     });
     pending.current = next.catch(() => undefined);
     return next;
   }, [api, initial.id, draftScope]);
+  const expired = remaining === 0;
   useEffect(() => {
-    if (status !== "in_progress" || submitting.current || remaining === 0) return;
+    if (status !== "in_progress" || submitting.current || expired) return;
     const timer = setTimeout(() => {
       void save().catch((failure: unknown) => {
         if (mounted.current) {
@@ -305,7 +321,7 @@ export function QuizTaking({
       });
     }, 550);
     return () => clearTimeout(timer);
-  }, [answers, flags, status, save, remaining]);
+  }, [answers, flags, status, save, expired]);
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent): void => {
       if (
@@ -341,7 +357,12 @@ export function QuizTaking({
           // Refresh authoritative state without replacing any unsaved local response.
           try {
             const current = await api.attempt(initial.id);
-            setStatus(current.status);
+            if (!mounted.current) return;
+            if (current.result_id) {
+              const result = await api.result(current.result_id);
+              forgetQuizDraft(draftScope, initial.id);
+              if (mounted.current) onResult(result);
+            } else setStatus(current.status);
           } catch {
             /* Preserve local answers while offline. */
           }
@@ -455,13 +476,15 @@ export function QuizTaking({
               className="quiz-text-button"
               aria-pressed={flags.includes(current.id)}
               disabled={locked}
-              onClick={() =>
-                setFlags((old) =>
-                  old.includes(current.id)
-                    ? old.filter((id) => id !== current.id)
-                    : [...old, current.id]
-                )
-              }
+              onClick={() => {
+                const { answers, flags } = latest.current;
+                edit({
+                  answers,
+                  flags: flags.includes(current.id)
+                    ? flags.filter((id) => id !== current.id)
+                    : [...flags, current.id],
+                });
+              }}
             >
               <Flag size={15} />
               {flags.includes(current.id) ? "Flagged for review" : "Flag for review"}
@@ -478,18 +501,20 @@ export function QuizTaking({
             answer={answer}
             disabled={locked}
             onChange={(next) => {
-              setAnswers((old) => [
-                ...old.filter((item) => item.question_id !== next.question_id),
-                next,
-              ]);
-              setSaveState("Unsaved changes");
+              edit({
+                ...latest.current,
+                answers: [
+                  ...latest.current.answers.filter((item) => item.question_id !== next.question_id),
+                  next,
+                ],
+              });
             }}
           />
           {generation !== "completed" && (
             <div className="quiz-source-note" role="status">
               {generationError ??
                 (generation === "failed"
-                  ? "Could not load all questions. Your answers are saved."
+                  ? "Could not load all questions. Check the save status below."
                   : `${questions.length} of ${initial.quiz.count} questions ready. Remaining questions are loading.`)}
               {generation === "failed" && (
                 <button

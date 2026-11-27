@@ -4,8 +4,8 @@ Run with the API Python interpreter. This never reads application credentials an
 refuses to change a populated database. Full Supabase replay is a separate CI gate.
 """
 
-import asyncio
 import argparse
+import asyncio
 from pathlib import Path
 
 import asyncpg
@@ -28,28 +28,23 @@ async def main() -> None:
             "SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname=$1)", NAME
         )
         if not exists:
-            await admin.execute(f'CREATE DATABASE "{NAME}"')
+            await admin.execute(
+                f"CREATE DATABASE \"{NAME}\" TEMPLATE template0 ENCODING 'UTF8' "
+                "LC_COLLATE 'C' LC_CTYPE 'C'"
+            )
     finally:
         await admin.close()
     conn = await asyncpg.connect(URL)
     try:
-        if await conn.fetchval(
-            "SELECT count(*) FROM pg_tables WHERE schemaname='public'"
-        ):
+        if await conn.fetchval("SELECT count(*) FROM pg_tables WHERE schemaname='public'"):
             raise SystemExit("Test database is populated; refusing to change it.")
         async with conn.transaction():
+            await conn.execute((ROOT / "apps/api/tests/fixtures/quiz-baseline.sql").read_text())
             await conn.execute(
-                (ROOT / "apps/api/tests/fixtures/quiz-baseline.sql").read_text()
+                (ROOT / "supabase/migrations/20260906090004_learning_and_quizzes.sql").read_text()
             )
             await conn.execute(
-                (
-                    ROOT / "supabase/migrations/20260906090004_learning_and_quizzes.sql"
-                ).read_text()
-            )
-            await conn.execute(
-                (
-                    ROOT / "supabase/migrations/20261026100000_quiz_lifecycle.sql"
-                ).read_text()
+                (ROOT / "supabase/migrations/20261026100000_quiz_lifecycle.sql").read_text()
             )
         print(
             "Applied the existing quiz schema and new lifecycle migration to isolated loopback PostgreSQL."

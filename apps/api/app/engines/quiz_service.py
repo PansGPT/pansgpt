@@ -305,7 +305,7 @@ async def attempt_view(conn: asyncpg.Connection, attempt_id: UUID, user: UserCon
         status=row["status"],
         started_at=row["started_at"],
         deadline_at=row["deadline_at"],
-        server_now=await conn.fetchval("SELECT now()"),
+        server_now=await conn.fetchval("SELECT clock_timestamp()"),
         result_id=row["result_id"],
         generation_job_id=quiz.get("generation_job_id"),
         generation_status=quiz.get("generation_status") or "completed",
@@ -337,8 +337,10 @@ async def start_attempt(quiz_id: UUID, user: UserContext) -> Attempt:
 
         if current is None:
             current = await conn.fetchval(
-                """INSERT INTO public.quiz_sessions(quiz_id,user_id,university_id,deadline_at)
-            VALUES($1,$2,$3,CASE WHEN $4::integer IS NULL THEN NULL ELSE now()+$4*interval '1 second' END) RETURNING id""",
+                """WITH timing AS (SELECT clock_timestamp() AS started_at)
+            INSERT INTO public.quiz_sessions(quiz_id,user_id,university_id,started_at,deadline_at)
+            SELECT $1,$2,$3,started_at,started_at+$4::integer*interval '1 second' FROM timing
+            RETURNING id""",
                 quiz_id,
                 user.id,
                 scope(user),
@@ -373,20 +375,29 @@ async def save_answers(attempt_id: UUID, payload: SaveAnswers, user: UserContext
         row = await session_row(conn, attempt_id, user, lock=True)
         if row["status"] != "in_progress":
             raise HTTPException(409, "This attempt has already been submitted.")
-        if row["deadline_at"] and row["deadline_at"] <= await conn.fetchval("SELECT now()"):
-            raise HTTPException(409, "Time is up. Submit your saved answers to see your results.")
+        answers = [a.model_dump(mode="json") for a in payload.answers]
         if row["revision"] != payload.revision:
+            if (
+                row["revision"] == payload.revision + 1
+                and unpack(row["answers"]) == answers
+                and row["flagged_ids"] == payload.flagged_ids
+            ):
+                # A lost response may be replayed without advancing the revision.
+                return await attempt_view(conn, attempt_id, user)
             raise HTTPException(409, "This attempt changed in another tab. Reload before editing.")
         rows = await conn.fetch(
             "SELECT * FROM public.quiz_questions WHERE quiz_id=$1", row["quiz_id"]
         )
         validate_snapshot(rows, payload)
-        await conn.execute(
-            "UPDATE public.quiz_sessions SET answers=$2::jsonb,flagged_ids=$3,revision=revision+1 WHERE id=$1",
+        updated = await conn.fetchval(
+            """UPDATE public.quiz_sessions SET answers=$2::jsonb,flagged_ids=$3,revision=revision+1
+            WHERE id=$1 AND (deadline_at IS NULL OR deadline_at>clock_timestamp()) RETURNING revision""",
             attempt_id,
-            json.dumps([a.model_dump(mode="json") for a in payload.answers]),
+            json.dumps(answers),
             payload.flagged_ids,
         )
+        if updated is None:
+            raise HTTPException(409, "Time is up. Submit your saved answers to see your results.")
         return await attempt_view(conn, attempt_id, user)
 
 
@@ -404,13 +415,15 @@ async def submit_attempt(attempt_id: UUID, user: UserContext) -> QuizResult:
                 409,
                 "The remaining questions are still being prepared. Retry generation if it has stopped, then finish your quiz.",
             )
-        now = await conn.fetchval("SELECT now()")
+        now = await conn.fetchval("SELECT clock_timestamp()")
         if row["status"] == "grading" and row["grading_until"] and row["grading_until"] > now:
             raise HTTPException(409, "Your answers are being graded. Please wait a moment.")
         await conn.execute(
-            """UPDATE public.quiz_sessions SET status='grading',submitted_at=COALESCE(submitted_at,now()),grading_lease=$2,grading_until=now()+interval '3 minutes' WHERE id=$1""",
+            """UPDATE public.quiz_sessions SET status='grading',submitted_at=COALESCE(submitted_at,$3),
+            grading_lease=$2,grading_until=$3::timestamptz+interval '3 minutes' WHERE id=$1""",
             attempt_id,
             lease,
+            now,
         )
         rows = await conn.fetch(
             "SELECT * FROM public.quiz_questions WHERE quiz_id=$1 ORDER BY question_order",

@@ -188,6 +188,46 @@ async def test_real_deadline_and_stale_tab_cannot_replace_saved_answers(quiz_dat
     assert (await service.submit_attempt(attempt.id, user)).score == 1
 
 
+async def test_real_save_waiting_on_row_lock_cannot_write_after_deadline(quiz_database):
+    conn, user, _ = quiz_database
+    job = await ready(conn, user, 300)
+    attempt = await service.start_attempt(job.quiz_id, user)
+    answer = Answer(question_id=attempt.questions[0].id, selected_option_ids=["B"])
+    snapshot = SaveAnswers(revision=0, answers=[answer])
+    await conn.execute(
+        "UPDATE public.quiz_sessions SET deadline_at=clock_timestamp()+interval '2 seconds' WHERE id=$1",
+        attempt.id,
+    )
+    async with conn.transaction():
+        await conn.execute("SELECT id FROM public.quiz_sessions WHERE id=$1 FOR UPDATE", attempt.id)
+        contender = asyncio.create_task(service.save_answers(attempt.id, snapshot, user))
+        async with asyncio.timeout(1.8):
+            while not await conn.fetchval(
+                """SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE pid<>pg_backend_pid()
+                AND datname=current_database() AND wait_event_type='Lock'
+                AND query LIKE '%public.quiz_sessions%FOR UPDATE%')"""
+            ):
+                await conn.execute("SELECT pg_stat_clear_snapshot()")
+                await asyncio.sleep(0.01)
+        await conn.execute("SELECT pg_sleep(2.05)")
+    with pytest.raises(HTTPException, match="Time is up"):
+        await contender
+    assert (await service.get_attempt(attempt.id, user)).revision == 0
+    assert (await service.submit_attempt(attempt.id, user)).score == 0
+
+
+async def test_real_identical_save_replays_the_committed_revision(quiz_database):
+    conn, user, _ = quiz_database
+    job = await ready(conn, user)
+    attempt = await service.start_attempt(job.quiz_id, user)
+    answer = Answer(question_id=attempt.questions[0].id, selected_option_ids=["B"])
+    payload = SaveAnswers(revision=0, answers=[answer], flagged_ids=[attempt.questions[1].id])
+    first = await service.save_answers(attempt.id, payload, user)
+    replay = await service.save_answers(attempt.id, payload, user)
+    assert first.revision == replay.revision == 1
+    assert replay.answers == [answer] and replay.flagged_ids == payload.flagged_ids
+
+
 async def test_real_cross_owner_and_cross_tenant_isolation(quiz_database):
     conn, user, _ = quiz_database
     job = await ready(conn, user)
@@ -293,9 +333,12 @@ async def test_real_concurrent_starts_and_saves_are_serialized(quiz_database):
     payload = SaveAnswers(
         revision=0, answers=[Answer(question_id=left.questions[0].id, selected_option_ids=["B"])]
     )
+    conflicting = SaveAnswers(
+        revision=0, answers=[Answer(question_id=left.questions[0].id, selected_option_ids=["C"])]
+    )
     outcomes = await asyncio.gather(
         service.save_answers(left.id, payload, user),
-        service.save_answers(left.id, payload, user),
+        service.save_answers(left.id, conflicting, user),
         return_exceptions=True,
     )
     assert (
@@ -491,6 +534,111 @@ async def test_real_api_taking_and_result_boundaries(quiz_database, client, monk
         f"/jobs/{job.id}",
     ]:
         assert (await client.get("/api/v1/quiz" + path)).status_code == 404
+
+
+async def test_real_arq_reconciles_durable_dispatch_and_publishes_complete_set(
+    quiz_database, client, monkeypatch
+):
+    from urllib.parse import urlsplit
+
+    from arq.connections import ArqRedis
+
+    from app.core.dependencies import get_current_user
+    from app.main import app
+    from app.models.quiz import GeneratedQuestion
+    from workers import quiz as worker
+    from workers.runner import RecoveringWorker
+
+    url = os.getenv("CAPACITY_TEST_REDIS_URL")
+    if not url:
+        pytest.skip("Dedicated loopback Redis for ARQ integration is unavailable")
+    assert urlsplit(url).hostname in ("127.0.0.1", "localhost")
+    conn, user, document = quiz_database
+    monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: user)
+    monkeypatch.setattr(settings, "X_API_KEY_WEB", "quiz-test-client-key")
+    monkeypatch.setattr(settings, "ENABLE_AI", True)
+    monkeypatch.setattr(settings, "UPSTASH_REDIS_URL", None)
+    # Initial handoff fails against a closed loopback port. PostgreSQL owns the request.
+    monkeypatch.setattr(settings, "REDIS_URL", "redis://127.0.0.1:1")
+    monkeypatch.setattr(worker, "database", service.database)
+    client.headers["X-API-Key"] = "quiz-test-client-key"
+    await conn.execute(
+        """INSERT INTO public.document_chunks(document_id,content,page_start,chunk_index)
+        VALUES($1,'Controlled source includes five pharmacy terms.',2,0)""",
+        document,
+    )
+    prompts = [
+        "How does absorption relate to drug entry into systemic circulation?",
+        "What process converts a compound to a different chemical form in the liver?",
+        "Which organ is responsible for eliminating a filtered compound in urine?",
+        "What does receptor affinity express about a molecule?",
+        "How can plasma protein binding change the free fraction?",
+    ]
+
+    async def synthesize(config, excerpts, existing, count, *args, **kwargs):
+        assert excerpts[0]["page"] == 2 and len(excerpts) == 1
+        return [
+            GeneratedQuestion(
+                question_type="objective",
+                prompt=prompt,
+                options=[{"id": letter, "text": f"Option {letter}"} for letter in "ABCD"],
+                answer_key={"choice_ids": ["B"]},
+                explanation="A deterministic assessment fixture for queue and persistence tests.",
+                concept="Practice",
+                source_ids=[excerpts[0]["chunk_id"]],
+            )
+            for prompt in prompts
+            if prompt not in existing
+        ][:count]
+
+    monkeypatch.setattr(worker, "generate_batch", synthesize)
+    data = {
+        "course_code": "PCL 401",
+        "count": 5,
+        "request_key": str(uuid4()),
+        "time_limit_sec": 300,
+    }
+    first = await client.post("/api/v1/quiz/jobs", json=data)
+    assert first.status_code == 202 and first.json()["status"] == "queued"
+    job_id, quiz_id = first.json()["id"], first.json()["quiz_id"]
+    start = f"/api/v1/quiz/quizzes/{quiz_id}/attempts"
+    assert (await client.post(start)).status_code == 409
+    pool = ArqRedis.from_url(url)
+    try:
+        await worker.dispatch_quiz_jobs({"redis": pool})
+        await worker.dispatch_quiz_jobs({"redis": pool})
+        # A second ARQ delivery identity must still contend on the same SQL job.
+        await pool.enqueue_job("generate_quiz_job", job_id, _job_id=f"duplicate:{job_id}")
+        # Keep production's shutdown path while leaving pytest's signal handlers intact.
+        monkeypatch.setattr(RecoveringWorker, "_add_signal_handler", lambda *_: None)
+        runner = RecoveringWorker([worker.generate_quiz_job], redis_pool=pool, burst=True)
+        try:
+            async with asyncio.timeout(12):
+                await runner.async_run()
+        finally:
+            await runner.close()
+    finally:
+        await pool.aclose()
+    completed = await client.get(f"/api/v1/quiz/jobs/{job_id}")
+    assert completed.json()["status"] == "completed"
+    assert completed.json()["generated_count"] == 5
+    assert (
+        await conn.fetchval("SELECT attempts FROM public.quiz_generation_jobs WHERE id=$1", job_id)
+        == 1
+    )
+    attempt = (await client.post(start)).json()
+    assert all("answer_key" not in q for q in attempt["questions"])
+    url = f"/api/v1/quiz/attempts/{attempt['id']}"
+    snapshot = {
+        "revision": 0,
+        "answers": [{"question_id": attempt["questions"][0]["id"], "selected_option_ids": ["B"]}],
+    }
+    assert (await client.put(f"{url}/answers", json=snapshot)).status_code == 200
+    assert (await client.get(url)).json()["answers"][0]["selected_option_ids"] == ["B"]
+    submitted = (await client.post(f"{url}/submit")).json()
+    assert submitted["percentage"] == 20 and submitted["feedback"][0]["sources"][0]["page"] == 2
+    repeat = (await client.post(f"{url}/submit")).json()
+    assert repeat["id"] == submitted["id"]
 
 
 async def test_real_worker_completes_exact_count_and_duplicate_delivery_is_noop(
