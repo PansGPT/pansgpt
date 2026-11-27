@@ -464,6 +464,55 @@
 .reader-chat-panel .reader-mobile-study-heading {
   display: none;
 }
+.reader-title-slot {
+  min-width: 0;
+}
+.reader-title-slot:empty {
+  display: none;
+}
+.reader-study-header > .reader-title-slot {
+  display: inline-block;
+  vertical-align: middle;
+}
+.reader-study-header > .reader-title-slot:empty {
+  display: none;
+}
+.reader-current-title,
+.reader-conversation-title .study-chat-title-menu {
+  min-width: 0;
+  max-width: min(44vw, 190px);
+  padding: 6px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary-900);
+  text-align: start;
+  font: 500 14px/1.5 var(--font-body);
+}
+.reader-current-title {
+  display: block;
+}
+.reader-conversation-title .study-chat-title-menu {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.reader-current-title,
+.reader-conversation-title .study-chat-title-menu > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reader-study-sheet .mobile-home-chat-header .mobile-home-chat-actions:has(.reader-current-title, .study-chat-title-menu) {
+  width: auto;
+  max-width: calc(100% - 56px);
+}
+.reader-study-sheet .mobile-home-chat-actions > button {
+  flex: none;
+}
+.reader-study-sheet .mobile-home-chat-actions .reader-conversation-title .study-chat-title-menu {
+  width: auto;
+  border-radius: 22px;
+}
 .reader-study-header .reader-icon[aria-pressed="true"] {
   color: var(--fg-brand-primary-600);
   background: var(--bg-secondary);

@@ -247,7 +247,7 @@ function StudyConversation({
               onActionModeChange={setSelectedActionMode}
             />
           </>,
-          <ChatHeader sessionId={currentSessionId} variant="sheet" />
+          <ChatHeader sessionId={currentSessionId} variant="reader" onTitleChanged={onChanged} />
         )}
         <FirstChatDisclaimerModal
           isOpen={active && ready && !accepted && !acknowledged}
@@ -406,7 +406,7 @@ export function StudyChat({
       return (
         <>
           {target ? createPortal(thread, target) : null}
-          {mobile && menuTarget && controls ? createPortal(controls, menuTarget) : null}
+          {menuTarget && controls ? createPortal(controls, menuTarget) : null}
         </>
       );
     },
@@ -450,6 +450,7 @@ export function StudyChat({
   return (
     <>
       <header className="reader-study-header">
+        {!mobile && <div className="reader-title-slot" ref={setMenuTarget} />}
         <button
           type="button"
           className="reader-icon reader-history-toggle"
@@ -516,7 +517,7 @@ export function StudyChat({
           onNew={() => choose(null)}
           historyId="reader-mobile-history"
           showNew={!!selectedId || !!draft?.file}
-          controls={<div ref={setMenuTarget} />}
+          controls={mobile ? <div className="reader-title-slot" ref={setMenuTarget} /> : null}
         />
         <div className="mobile-home-chat-views" data-history={tab === "history"}>
           <div className="mobile-home-chat-track">

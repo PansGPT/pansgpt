@@ -6,8 +6,11 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack
 
+from anyio import CancelScope
+from botocore.exceptions import ClientError
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from fastapi.responses import StreamingResponse
+from starlette.types import Receive, Scope, Send
 
 from app.core.authorization import require_university
 from app.core.config import settings
@@ -36,6 +39,29 @@ HIGHLIGHT_FIELDS = (
 
 def private(response: Response) -> None:
     response.headers["Cache-Control"] = "private, no-store"
+
+
+class PdfStreamingResponse(StreamingResponse):
+    def __init__(
+        self,
+        stream: AsyncIterator[bytes],
+        resources: AsyncExitStack,
+        *,
+        status_code: int,
+        headers: dict[str, str],
+    ) -> None:
+        super().__init__(
+            stream, status_code=status_code, headers=headers, media_type="application/pdf"
+        )
+        self.resources = resources
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            # The client can disconnect before Starlette enters the body iterator.
+            with CancelScope(shield=True):
+                await self.resources.aclose()
 
 
 def highlight(row: dict[str, object]) -> ReaderHighlight:
@@ -133,10 +159,13 @@ async def pdf_bytes(
             raise HTTPException(409, "The PDF is still being prepared. Please try again shortly.")
         if not storage_engine.is_configured:
             raise HTTPException(503, "Document storage is temporarily unavailable.")
-        size = await storage_engine.get_object_size(key)
-        if size is None:
-            raise HTTPException(404, "This document's file is no longer available.")
-        selected = pdf_byte_range(byte_range, size)
+        size = None
+        selected = None
+        if byte_range is not None:
+            size = await storage_engine.get_object_size(key)
+            if size is None:
+                raise HTTPException(404, "This document's file is no longer available.")
+            selected = pdf_byte_range(byte_range, size)
         client = await resources.enter_async_context(storage_engine.get_client())
         result = await client.get_object(
             Bucket=settings.r2_bucket_name,
@@ -147,31 +176,36 @@ async def pdf_bytes(
         # wrapper because read(size) is the bounded API used below.
         body = result["Body"]
         await resources.enter_async_context(body)
-        length = selected[1] - selected[0] + 1 if selected else size
-        if int(result["ContentLength"]) != length:
+        reported_length = int(result["ContentLength"])
+        length = selected[1] - selected[0] + 1 if selected else reported_length
+        if length <= 0 or reported_length != length:
             raise OSError("Unexpected PDF byte count")
         if selected and result.get("ContentRange") != f"bytes {selected[0]}-{selected[1]}/{size}":
             raise OSError("Unexpected PDF byte range")
     except BaseException as exc:
-        await resources.aclose()
+        with CancelScope(shield=True):
+            await resources.aclose()
         if isinstance(exc, HTTPException):
             raise
+        if isinstance(exc, ClientError) and exc.response.get("Error", {}).get("Code") in {
+            "404",
+            "NoSuchKey",
+            "NotFound",
+        }:
+            raise HTTPException(404, "This document's file is no longer available.") from exc
         if not isinstance(exc, Exception):
             raise
         logger.warning("reader_pdf_unavailable", extra={"error_type": type(exc).__name__})
         raise HTTPException(503, "The PDF file is temporarily unavailable. Please retry.") from exc
 
     async def stream() -> AsyncIterator[bytes]:
-        try:
-            remaining = length
-            while remaining:
-                chunk = await body.read(min(64 * 1024, remaining))
-                if not chunk:
-                    raise OSError("Incomplete PDF transfer")
-                remaining -= len(chunk)
-                yield chunk
-        finally:
-            await resources.aclose()
+        remaining = length
+        while remaining:
+            chunk = await body.read(min(64 * 1024, remaining))
+            if not chunk or len(chunk) > remaining:
+                raise OSError("Invalid PDF transfer length")
+            remaining -= len(chunk)
+            yield chunk
 
     headers = {
         "Cache-Control": "private, no-store",
@@ -183,10 +217,10 @@ async def pdf_bytes(
     }
     if selected:
         headers["Content-Range"] = f"bytes {selected[0]}-{selected[1]}/{size}"
-    return StreamingResponse(
+    return PdfStreamingResponse(
         stream(),
+        resources,
         status_code=206 if selected else 200,
-        media_type="application/pdf",
         headers=headers,
     )
 

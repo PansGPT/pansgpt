@@ -165,7 +165,7 @@ export async function downloadPdfCopy(
   url: string,
   signal: AbortSignal,
   token?: string
-): Promise<Uint8Array | null> {
+): Promise<Uint8Array<ArrayBuffer> | null> {
   const response = await fetch(url, {
     signal,
     cache: "no-store",

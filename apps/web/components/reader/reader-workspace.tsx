@@ -237,15 +237,16 @@ function ReaderDocument({ data }: { data: ReaderResponse }): React.ReactElement 
             headers: { Authorization: `Bearer ${token}` },
             cache: "no-store",
             signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]),
-          });
-          if (!response.ok)
+          }).catch(() => null);
+          if (disposed) return;
+          if (response && !response.ok && response.status < 500)
             throw await libraryError(response, "The PDF file could not be loaded. Please retry.");
-          const link = pdfLinkSchema.parse(await response.json());
-          if (link.document_id !== material.id)
+          const link = response?.ok ? pdfLinkSchema.parse(await response.json()) : null;
+          if (link && link.document_id !== material.id)
             throw new Error("The document link could not be verified.");
           if (disposed) return;
-          let bytes: Uint8Array | null = null;
-          if ((material.file_size_bytes ?? 0) <= MAX_CACHED_PDF_BYTES) {
+          let bytes: Uint8Array<ArrayBuffer> | null = null;
+          if (link && (material.file_size_bytes ?? 0) <= MAX_CACHED_PDF_BYTES) {
             const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(60000)]);
             try {
               bytes = await downloadPdfCopy(link.presigned_url, signal);
@@ -256,7 +257,7 @@ function ReaderDocument({ data }: { data: ReaderResponse }): React.ReactElement 
           }
           if (disposed) return;
           if (bytes) {
-            downloaded = new Blob([new Uint8Array(bytes)], { type: "application/pdf" });
+            downloaded = new Blob([bytes], { type: "application/pdf" });
             task = await loadPdfBytes(bytes);
             if (disposed) {
               void task.destroy();
@@ -264,7 +265,9 @@ function ReaderDocument({ data }: { data: ReaderResponse }): React.ReactElement 
             }
             pdf = await task.promise;
           } else {
-            task = await loadPdf(link.presigned_url);
+            task = link
+              ? await loadPdf(link.presigned_url)
+              : await loadAuthorizedPdf(material.id, token);
             if (disposed) {
               void task.destroy();
               return;
@@ -272,7 +275,7 @@ function ReaderDocument({ data }: { data: ReaderResponse }): React.ReactElement 
             try {
               pdf = await task.promise;
             } catch (error) {
-              if (disposed || !canRetryPdfThroughApi(error)) throw error;
+              if (disposed || !link || !canRetryPdfThroughApi(error)) throw error;
               await task.destroy();
               task = await loadAuthorizedPdf(material.id, token);
               if (disposed) {
@@ -287,8 +290,14 @@ function ReaderDocument({ data }: { data: ReaderResponse }): React.ReactElement 
         const first = await pdf.getPage(1);
         const viewport = first.getViewport({ scale: 1 });
         if (disposed) return;
+        onPage(Math.min(pdf.numPages, initialPage));
+        setSource({
+          pdf,
+          firstWidth: viewport.width,
+          ratios: new Map([[1, viewport.height / viewport.width]]),
+        });
         if (downloaded && owner)
-          await storePdfCopy(
+          void storePdfCopy(
             owner,
             material.id,
             material.updated_at,
@@ -296,13 +305,6 @@ function ReaderDocument({ data }: { data: ReaderResponse }): React.ReactElement 
             controller.signal,
             cacheEpoch
           );
-        if (disposed) return;
-        onPage(Math.min(pdf.numPages, initialPage));
-        setSource({
-          pdf,
-          firstWidth: viewport.width,
-          ratios: new Map([[1, viewport.height / viewport.width]]),
-        });
       } catch (cause: unknown) {
         if (!disposed)
           setPdfError(

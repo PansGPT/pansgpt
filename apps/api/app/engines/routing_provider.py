@@ -2,6 +2,7 @@
 
 import asyncio
 import re
+from collections.abc import Awaitable, Callable
 from typing import Literal
 
 import httpx
@@ -54,6 +55,8 @@ async def routing_completion(
     constrained_json: bool = True,
     structured_schema: dict[str, object] | None = None,
     google_thinking_level: Literal["minimal"] | None = None,
+    http_client: httpx.AsyncClient | None = None,
+    on_result: Callable[[str], Awaitable[None]] | None = None,
 ) -> str:
     settings.require_provider_privacy(provider)
     if provider == "groq" and model in STRICT_GROQ_MODELS and response_schema is SemanticDecision:
@@ -81,7 +84,7 @@ async def routing_completion(
         {"system": system, "context": context, "schema": sent_schema},
         max_output_tokens or settings.INTENT_ROUTER_MAX_TOKENS,
     ):
-        return await _routing_completion(
+        result = await _routing_completion(
             provider,
             model,
             key,
@@ -93,7 +96,11 @@ async def routing_completion(
             constrained_json=constrained_json,
             structured_schema=structured_schema,
             google_thinking_level=google_thinking_level,
+            http_client=http_client,
         )
+        if on_result is not None:
+            await on_result(result)
+        return result
 
 
 async def _routing_completion(
@@ -109,6 +116,7 @@ async def _routing_completion(
     constrained_json: bool = True,
     structured_schema: dict[str, object] | None = None,
     google_thinking_level: Literal["minimal"] | None = None,
+    http_client: httpx.AsyncClient | None = None,
 ) -> str:
     """JSON is validated by the caller before any content reaches the student."""
     settings.require_provider_privacy(provider)
@@ -222,7 +230,7 @@ async def _routing_completion(
 
     timeout = httpx.Timeout(attempt_timeout, connect=min(4.0, attempt_timeout))
     try:
-        client = routing_http_client()
+        client = http_client if http_client is not None else routing_http_client()
         response = await client.post(
             url,
             headers={"Authorization": f"Bearer {key}"},

@@ -224,7 +224,7 @@ async def test_disconnected_browser_does_not_cancel_an_accepted_run(
     assert finish_credit.call_args.kwargs["refund"] is False
 
 
-async def test_title_waits_until_the_answer_has_finished(
+async def test_title_starts_after_the_first_message_is_saved_while_answer_is_running(
     tenant_state: TenantTestState, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     title_started = asyncio.Event()
@@ -247,12 +247,17 @@ async def test_title_waits_until_the_answer_has_finished(
     response = await response_for(tenant_state)
     try:
         await asyncio.wait_for(generation_started.wait(), 1)
-        naming.assert_not_awaited()
+        await asyncio.wait_for(title_started.wait(), 1)
+        naming.assert_awaited_once_with(
+            SESSION, "Synthetic lifecycle question", str(tenant_state.user.id)
+        )
+        writes = tenant_state.connection.execute.await_args_list
+        claim = next(i for i, call in enumerate(writes) if "title='New Chat'" in call.args[0])
+        assert any("INSERT INTO public.chat_messages" in call.args[0] for call in writes[:claim])
     finally:
         allow_generation.set()
         frames = [frame async for frame in response.body_iterator]
     assert any("event: error" in frame for frame in frames)
-    await asyncio.wait_for(title_started.wait(), 1)
     naming.assert_awaited_once_with(
         SESSION, "Synthetic lifecycle question", str(tenant_state.user.id)
     )
@@ -272,7 +277,7 @@ async def test_failed_reply_still_schedules_a_title_from_the_saved_question(
     )
     assert response.status_code == 200 and "event: error" in response.text
     chat._auto_generate_session_title.assert_awaited_once_with(
-        SESSION, prompt, str(tenant_state.user.id)
+        SESSION, "Create a document about synthetic surfactants", str(tenant_state.user.id)
     )
     writes = tenant_state.connection.execute.await_args_list
     question = next(

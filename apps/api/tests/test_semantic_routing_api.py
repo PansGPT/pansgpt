@@ -95,7 +95,7 @@ async def test_simple_reply_is_one_completion_no_retrieval_or_second_generation(
     assert telemetry[0] == "groq" and telemetry[3] > 0 and telemetry[4] > 0
     tenant_state.retrieval.assert_not_awaited()
     tenant_state.ai.assert_not_called()
-    chat._auto_generate_session_title.assert_awaited_once()
+    chat._auto_generate_session_title.assert_not_awaited()
     finish.assert_awaited_once()
     assert finish.call_args.kwargs["refund"] is False
     saves = [

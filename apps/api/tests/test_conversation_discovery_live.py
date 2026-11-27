@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.core.ids import uuid7
-from app.engines import chat_titles
+from app.engines import chat_titles, routing_provider
 from app.routers import chat_discovery
 from tests.test_chat_interactions_live import live_chat  # noqa: F401
 
@@ -144,36 +144,45 @@ async def test_semantic_title_null_generated_and_manual_race(discovery, monkeypa
         lambda self, provider: provider == "groq",
     )
     monkeypatch.setitem(chat_titles.settings.__dict__, "GROQ_API_KEY", "synthetic-title-key")
-    provider = AsyncMock(return_value='{"title":null,"provisional":true}')
-    monkeypatch.setattr(chat_titles, "routing_completion", provider)
-    await chat_titles.generate_title(session, str(user.id))
+    monkeypatch.setitem(chat_titles.settings.__dict__, "AI_CAPACITY_ENABLED", True)
+    topic = "Please explain clearance"
+    assert await chat_titles.claim_title(conn, session, str(user.id), topic)
+    assert not await chat_titles.claim_title(conn, session, str(user.id), "Repeated send")
+    provider = AsyncMock(return_value='{"title":null}')
+
+    @asynccontextmanager
+    async def admission(*args, **kwargs):
+        yield chat_titles.TITLE_OUTPUT_TOKENS
+
+    monkeypatch.setattr(routing_provider, "provider_budget", admission)
+    monkeypatch.setattr(routing_provider, "_routing_completion", provider)
+    await chat_titles.generate_title(session, str(user.id), provisional=topic)
     assert (
         await conn.fetchval("SELECT title_source FROM public.chat_sessions WHERE id=$1", session)
         == "pending"
     )
-    provider.return_value = '{"title":"Drug Clearance Explained","provisional":false}'
-    await chat_titles.generate_title(session, str(user.id))
+    provider.return_value = '{"title":"Drug Clearance Explained"}'
+    await chat_titles.generate_title(session, str(user.id), provisional=topic)
     assert (
         await conn.fetchval("SELECT title FROM public.chat_sessions WHERE id=$1", session)
         == "Drug Clearance Explained"
     )
     race = await create(client)
+    assert await chat_titles.claim_title(conn, race, str(user.id), topic)
 
     async def rename_during_generation(*args, **kwargs):
         assert (
             await client.patch(f"/api/v1/ai/chat/sessions/{race}", json={"title": "New Chat"})
         ).status_code == 200
-        return '{"title":"Do Not Replace Manual","provisional":false}'
+        return '{"title":"Do Not Replace Manual"}'
 
     provider.side_effect = rename_during_generation
-    await chat_titles.generate_title(race, str(user.id))
+    await chat_titles.generate_title(race, str(user.id), provisional=topic)
     assert (
         await conn.fetchval("SELECT title FROM public.chat_sessions WHERE id=$1", race)
         == "New Chat"
     )
-    provider.reset_mock()
-    await chat_titles.generate_title(race, str(user.id))
-    provider.assert_not_awaited()
+    assert not await chat_titles.claim_title(conn, race, str(user.id), "Other question")
 
 
 async def test_purge_enqueues_owned_artifacts_only_after_last_chat_reference(discovery):

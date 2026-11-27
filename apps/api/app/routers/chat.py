@@ -48,6 +48,7 @@ from app.engines.chat_interactions import (
 )
 from app.engines.chat_progress import ChatProgress, public_progress_text
 from app.engines.chat_runs import ManagedRun, chat_runs
+from app.engines.chat_titles import SOCIAL_TITLE, claim_title, provisional_title
 from app.engines.governance_policy import GenerationPolicy, configured_generation, load_policy
 from app.engines.guard import policy_guard
 from app.engines.intent_classifier import intent_classifier
@@ -133,13 +134,13 @@ async def _deduct_user_credit(user_id: str, reference_id: str) -> int | None:
 
 async def _auto_generate_session_title(  # [TENANT FIX]
     session_id: str,  # [TENANT FIX]
-    message: str,  # [TENANT FIX]
+    provisional: str,  # [TENANT FIX]
     user_id: str,  # [TENANT FIX]
 ) -> None:  # [TENANT FIX]
-    """Name saved questions as well as successful exchanges; never a first-words title."""
+    """Refine a provisional title after its message transaction commits."""
     from app.engines.chat_titles import generate_title
 
-    await generate_title(session_id, user_id, question=message)
+    await generate_title(session_id, user_id, provisional=provisional)
 
 
 @router.post(
@@ -478,7 +479,6 @@ async def stream_chat_session(
     credit_reserved = False
     answer_saved = False
     artifact_saved = False
-    user_message_saved = False
     cleanup_task: asyncio.Task[None] | None = None
 
     async def finish_run() -> None:
@@ -625,7 +625,7 @@ async def stream_chat_session(
                     raise
 
     async def sse_event_generator() -> AsyncGenerator[str, None]:
-        nonlocal model_started, answer_saved, artifact_saved, user_message_saved
+        nonlocal model_started, answer_saved, artifact_saved
         last_heartbeat = time.time()
 
         # 1. Yield init event
@@ -645,6 +645,16 @@ async def stream_chat_session(
         # Only server-owned ancestors may enter model history; client-supplied history is ignored.
         history_turns = turn.history
         if not turn.regenerate:
+            title = provisional_title(
+                turn.prompt,
+                attached=bool(turn.attachments),
+                image=any(
+                    str(row.get("content_type", "")).startswith("image/")
+                    for row in turn.attachments
+                ),
+                reader=bool(payload.document_id),
+            )
+            title_claimed = False
             async with get_db_connection() as conn:
                 if conn is None:
                     raise RuntimeError("Message storage is unavailable")
@@ -685,8 +695,10 @@ async def stream_chat_session(
 
                     if not payload.edit_message_id:
                         await select_path(conn, session_id, user_message_id)
-
-        user_message_saved = True
+                    if title:
+                        title_claimed = await claim_title(conn, session_id, user_id, title)
+            if title and title != SOCIAL_TITLE and title_claimed:
+                chat_runs.defer(_auto_generate_session_title(session_id, title, user_id))
 
         uploaded_sources = attachment_citations(turn.attachments, payload.document_id)
         image_attachments = [
@@ -1377,10 +1389,6 @@ async def stream_chat_session(
         if run.snapshot.status != "cancelled":
             # Telemetry does not keep the response or Retry button waiting.
             chat_runs.defer(run_background_tasks())
-            if user_message_saved:
-                # The answer no longer shares this run's model quota or connection
-                # slots with its lower-priority title inference.
-                chat_runs.defer(_auto_generate_session_title(session_id, turn.prompt, user_id))
 
     try:
         chat_runs.start(managed, produce, finalize)

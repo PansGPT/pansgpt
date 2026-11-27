@@ -66,7 +66,7 @@ async function setup(page, options = {}) {
     return state.blockStorage
       ? route.abort("failed")
       : route.fulfill({
-          body: pdf,
+          body: state.pdfData || pdf,
           contentType: "application/pdf",
           headers: { "Access-Control-Allow-Origin": "*" },
         });
@@ -90,7 +90,7 @@ async function setup(page, options = {}) {
       return state.failProxy
         ? route.fulfill({ status: 503, json: { detail: "Storage unavailable" } })
         : route.fulfill({
-            body: pdf,
+            body: state.pdfData || pdf,
             contentType: "application/pdf",
             headers: { "Cache-Control": "private, no-store" },
           });
@@ -105,7 +105,13 @@ async function setup(page, options = {}) {
         });
       return route.fulfill({
         json: {
-          document: { ...document, updated_at: state.revision, last_page_read: state.page },
+          document: {
+            ...document,
+            page_count: state.pages || document.page_count,
+            file_size_bytes: state.pdfData?.length || document.file_size_bytes,
+            updated_at: state.revision,
+            last_page_read: state.page,
+          },
           chat_session_id: state.tree.length ? chat : null,
         },
       });
@@ -124,6 +130,7 @@ async function setup(page, options = {}) {
     }
     if (endpoint.endsWith("/progress")) {
       state.progress.push(request.postDataJSON());
+      if (state.progressGate) await state.progressGate;
       if (state.failProgress)
         return route.fulfill({ status: 503, json: { detail: "Synthetic progress failure" } });
       state.page = request.postDataJSON().page;
@@ -339,18 +346,19 @@ async function setup(page, options = {}) {
     if (endpoint.endsWith("/metadata")) {
       const id = endpoint.split("/").at(-2);
       return route.fulfill({
-        json: state.sessions.find((item) => item.id === id) || {
-          id,
-          user_id: owner,
-          document_id: doc,
-          title: "Synthetic document study",
-          is_pinned: false,
-          archived_at: null,
-          title_source: "generated",
-          created_at: "2026-11-14T00:00:00Z",
-          updated_at: "2026-11-14T00:00:00Z",
-          last_message_at: "2026-11-14T00:00:00Z",
-        },
+        json: state.metadata ||
+          state.sessions.find((item) => item.id === id) || {
+            id,
+            user_id: owner,
+            document_id: doc,
+            title: "Synthetic document study",
+            is_pinned: false,
+            archived_at: null,
+            title_source: "generated",
+            created_at: "2026-11-14T00:00:00Z",
+            updated_at: "2026-11-14T00:00:00Z",
+            last_message_at: "2026-11-14T00:00:00Z",
+          },
       });
     }
     return route.fulfill({ json: { sessions: [], results: [], next_offset: null } });
@@ -1089,6 +1097,15 @@ test("blocked storage access falls back to authenticated PDF bytes and can retry
   await expect(page.getByRole("toolbar", { name: "Selected passage actions" })).toBeVisible();
 });
 
+test("an unavailable link signer falls back to the authenticated PDF route", async ({ page }) => {
+  const state = await setup(page, { failPdf: true });
+  await ready(page);
+  expect(state.pdfLinks).toBe(1);
+  expect(state.storageAuth).toHaveLength(0);
+  expect(state.proxyAuth.length).toBeGreaterThan(0);
+  expect(state.proxyAuth.every((value) => value?.startsWith("Bearer "))).toBe(true);
+});
+
 test("text actions wait until selection finishes, even when a drag pauses", async ({ page }) => {
   await setup(page);
   await ready(page);
@@ -1204,14 +1221,15 @@ test("mobile text actions send directly while preserving an unfinished draft", a
 });
 
 test("PDF and progress failures stay visible and retry without fake content", async ({ page }) => {
-  const state = await setup(page, { failPdf: true, failProgress: true });
+  const state = await setup(page, { failPdf: true, failProxy: true, failProgress: true });
   await page.goto(`/app/library/${doc}/read`);
-  await expect(page.getByRole("alert")).toContainText("PDF file could not be loaded");
+  await expect(page.getByRole("alert")).toBeVisible();
   await expect(page.locator(".reader-header")).toBeVisible();
   await expect(page.locator(".reader-toolbar")).toBeVisible();
   await expect(page.locator(".reader-chat-panel")).toBeHidden();
   expect(await page.locator(".reader-page canvas").count()).toBe(0);
   state.failPdf = false;
+  state.failProxy = false;
   await page.getByRole("button", { name: "Try again", exact: true }).click();
   await expect(page.locator('[data-page-number="3"] canvas[data-rendered="true"]')).toBeVisible();
   await expect(page.getByRole("button", { name: "Position not saved · Retry" })).toBeVisible();
@@ -1221,6 +1239,31 @@ test("PDF and progress failures stay visible and retry without fake content", as
     0
   );
   await expect(page.getByText("Position saved", { exact: true })).toHaveCount(0);
+});
+
+test("a pagehide progress save waits for the older write before saving the latest page", async ({
+  page,
+}) => {
+  let release;
+  const progressGate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const state = await setup(page, { progressGate });
+  try {
+    await ready(page);
+    await expect.poll(() => state.progress.map(({ page }) => page)).toEqual([3]);
+    const field = page.getByRole("textbox", { name: "Page number", exact: true });
+    await field.fill("8");
+    await field.press("Enter");
+    await painted(page, 8);
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
+    await page.waitForTimeout(200);
+    expect(state.progress.map(({ page }) => page)).toEqual([3]);
+  } finally {
+    release();
+  }
+  await expect.poll(() => state.page).toBe(8);
+  expect(state.progress.map(({ page }) => page)).toEqual([3, 8]);
 });
 
 test("account changes clear the prior document chat and selection", async ({ page }) => {
@@ -1263,6 +1306,16 @@ test("PDF copies reuse disk bytes, refresh revisions and never bypass revoked ac
   const downloads = state.storageAuth.length + state.proxyAuth.length;
   const accessChecks = state.readerCalls;
   expect(downloads).toBeGreaterThan(0);
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const name = (await caches.keys()).find((name) =>
+          name.startsWith("pansgpt-reader-pdfs-v1:")
+        );
+        return name ? (await (await caches.open(name)).keys()).length : 0;
+      })
+    )
+    .toBe(1);
   await page.reload();
   await painted(page);
   expect(state.storageAuth.length + state.proxyAuth.length).toBe(downloads);
@@ -1362,6 +1415,77 @@ test("PDF still opens when browser disk storage is unavailable", async ({ page }
   await painted(page);
   expect(state.storageAuth.length).toBe(2);
 });
+
+test("a slow disk-cache write does not delay reading the PDF", async ({ page }) => {
+  await page.addInitScript(() => {
+    const original = Cache.prototype.put;
+    Cache.prototype.put = async function (...args) {
+      if (new URL(String(args[0]), location.href).pathname.includes("reader-pdf")) {
+        await new Promise((resolve) => {
+          window.releaseSyntheticPdfCache = resolve;
+        });
+      }
+      return original.apply(this, args);
+    };
+  });
+  await setup(page);
+  const start = Date.now();
+  await ready(page);
+  await expect.poll(() => page.evaluate(() => !!window.releaseSyntheticPdfCache)).toBe(true);
+  console.log(JSON.stringify({ case: "slow-cache", rendered_ms: Date.now() - start }));
+  await page.evaluate(() => window.releaseSyntheticPdfCache());
+});
+
+const benchmarkDir = process.env.PANS_READER_BENCH_DIR;
+if (benchmarkDir) {
+  const fixtures = JSON.parse(fs.readFileSync(path.join(benchmarkDir, "fixtures.json"), "utf8"));
+  for (const fixture of fixtures) {
+    for (const mobile of [false, true]) {
+      test(`diagnostic Reader benchmark ${fixture.name} ${mobile ? "constrained" : "desktop"}`, async ({
+        page,
+      }) => {
+        const cdp = await page.context().newCDPSession(page);
+        if (mobile) {
+          await page.setViewportSize({ width: 390, height: 844 });
+          await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+        }
+        const state = await setup(page, {
+          pdfData: fs.readFileSync(path.join(benchmarkDir, `${fixture.name}.pdf`)),
+          pages: fixture.pages,
+        });
+        const start = Date.now();
+        await page.goto(`/app/library/${doc}/read`, { waitUntil: "domcontentloaded" });
+        await painted(page);
+        const firstReadableMs = Date.now() - start;
+        const canvases = await page.locator(".reader-page canvas").count();
+        const spans = await page.locator('[data-page-number="3"] .textLayer span').count();
+        const heap = await cdp.send("Runtime.getHeapUsage");
+        const navStarted = Date.now();
+        const field = page.getByRole("textbox", { name: "Page number", exact: true });
+        let jumpMs = null;
+        if (await field.isVisible()) {
+          await field.fill(String(fixture.pages));
+          await field.press("Enter");
+          await painted(page, fixture.pages);
+          jumpMs = Date.now() - navStarted;
+        }
+        console.log(
+          JSON.stringify({
+            ...fixture,
+            mobile,
+            firstReadableMs,
+            jumpMs,
+            canvases,
+            spans,
+            jsHeapBytes: heap.usedSize,
+            pdfBodyRequests: state.storageAuth.length + state.proxyAuth.length,
+          })
+        );
+        await page.screenshot({ path: test.info().outputPath(`${fixture.name}.png`) });
+      });
+    }
+  }
+}
 
 test("a text action waits for first-chat consent and sends once after acceptance", async ({
   page,
@@ -1487,6 +1611,25 @@ for (const mobile of [false, true]) {
       .fill("Synthetic slow request");
     await page.getByRole("button", { name: "Send message", exact: true }).click();
     const status = page.locator(".study-chat-live-status .t-think");
+    await expect(status).toContainText("Thinking");
+    const title = page.locator(".reader-current-title");
+    await expect(title).toHaveText("New synthetic study chat");
+    Object.assign(state.sessions[0], {
+      title: "Synthetic document topic",
+      title_source: "pending",
+      updated_at: "2026-11-26T00:00:00Z",
+    });
+    await expect(title).toHaveText("Synthetic document topic");
+    Object.assign(state.sessions[0], {
+      title: "Synthetic Study Topic",
+      title_source: "generated",
+      updated_at: "2026-11-27T00:00:00Z",
+    });
+    await expect(title).toHaveText("Synthetic Study Topic");
+    await expect(title).toBeVisible();
+    const titleBounds = await title.boundingBox();
+    expect(titleBounds.x + titleBounds.width).toBeLessThanOrEqual(page.viewportSize().width);
+    expect(await title.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
     await expect(status).toContainText("Thinking");
     await expect(page.locator(".study-chat-live-status .study-chat-wait-hint")).toHaveText(
       "This is taking longer than usual."

@@ -541,9 +541,7 @@ for (const mobile of [false, true])
     await expect(page.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.getByRole("button", { name: "Retry", exact: true }).click();
-    await expect
-      .poll(() => page.evaluate(() => window.__auditState.posts.length))
-      .toBe(2);
+    await expect.poll(() => page.evaluate(() => window.__auditState.posts.length)).toBe(2);
     await expect(page.getByText("Partial synthetic answer", { exact: true })).toBeVisible();
     const state = await page.evaluate(() => window.__auditState);
     expect(state.posts).toHaveLength(2);
@@ -559,6 +557,16 @@ test("conversation title arrives while the answer is still running", async ({ pa
   await send(page);
   const title = page.getByRole("button", { name: "Conversation options", exact: true });
   await expect(title).toHaveText("New chat");
+  const started = Date.now();
+  await page.evaluate((id) => {
+    window.__auditState.metadata[id] = {
+      title: "Explain synthetic surfactants",
+      title_source: "pending",
+      updated_at: "2026-11-19T00:00:00Z",
+    };
+  }, a);
+  await expect(title).toHaveText("Explain synthetic surfactants");
+  const provisionalMs = Date.now() - started;
   await page.evaluate((id) => {
     window.__auditState.metadata[id] = {
       title: "Surfactant Study Notes",
@@ -567,6 +575,9 @@ test("conversation title arrives while the answer is still running", async ({ pa
     };
   }, a);
   await expect(title).toHaveText("Surfactant Study Notes");
+  console.log(
+    JSON.stringify({ case: "title-poll", provisionalMs, refinedMs: Date.now() - started })
+  );
   await expect(page.getByRole("button", { name: "Stop generating", exact: true })).toBeVisible();
   await page.evaluate((id) => window.__auditFailTool(id, "read_document"), a);
   await expect(title).toHaveText("Surfactant Study Notes");

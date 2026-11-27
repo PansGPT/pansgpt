@@ -14,10 +14,12 @@ export function ChatHeader({
   sessionId,
   initialTitle,
   variant = "header",
+  onTitleChanged,
 }: {
   sessionId: string | null;
   initialTitle?: string;
-  variant?: "header" | "sheet";
+  variant?: "header" | "sheet" | "reader";
+  onTitleChanged?: () => void;
 }): React.ReactElement | null {
   const { session, profile } = useAuth();
   const { chats } = useRecentChats();
@@ -37,6 +39,9 @@ export function ChatHeader({
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let polls = 0;
+    const pollTitle = () => {
+      if (hasQuestion && polls < 8) timer = setTimeout(load, polls++ < 5 ? 850 : 2500);
+    };
     const load = () => {
       void requestSession(session?.access_token, sessionId, undefined, controller.signal)
         .then((result) => {
@@ -45,19 +50,21 @@ export function ChatHeader({
             throw new Error("Conversation ownership mismatch.");
           setSaved(result);
           setMetadataError(false);
-          if (result.title_source === "pending" && hasQuestion && polls++ < 6)
-            timer = setTimeout(load, 2500);
+          if (result.title_source === "pending") pollTitle();
           if (
             (result.title_source === "generated" ||
               (result.title_source === "pending" && result.title !== "New Chat")) &&
             publishedTitle.current !== `${result.id}:${result.title}`
           ) {
             publishedTitle.current = `${result.id}:${result.title}`;
-            reload();
+            (onTitleChanged ?? reload)();
           }
         })
         .catch(() => {
-          if (!controller.signal.aborted) setMetadataError(true);
+          if (!controller.signal.aborted) {
+            setMetadataError(true);
+            pollTitle();
+          }
         });
     };
     load();
@@ -74,6 +81,7 @@ export function ChatHeader({
     hasQuestion,
     running,
     reload,
+    onTitleChanged,
   ]);
   const fetched = saved?.id === sessionId ? saved : null;
   const current =
@@ -110,6 +118,23 @@ export function ChatHeader({
         .join("\n\n")
     );
   }, [sharing, title, messages]);
+  if (variant === "reader") {
+    if (!sessionId || !current) return null;
+    return (
+      <div className="reader-conversation-title">
+        {running || metadataError ? (
+          <span className="reader-current-title">{title}</span>
+        ) : (
+          <ChatSessionMenu
+            chat={chat}
+            titleTrigger={title !== "New chat"}
+            compactTrigger={title === "New chat"}
+            onChanged={setSaved}
+          />
+        )}
+      </div>
+    );
+  }
   if (variant === "sheet") {
     if (!sessionId) return null;
     return (

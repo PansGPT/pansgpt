@@ -14,7 +14,6 @@ export function useReadingProgress(
   const latest = useRef(initialPage);
   const saved = useRef<number | null>(null);
   const [status, setStatus] = useState<"saved" | "saving" | "pending" | "error">("pending");
-  const inFlight = useRef(false);
   const updatePage = useCallback((page: number) => {
     if (latest.current === page) return;
     latest.current = page;
@@ -26,43 +25,48 @@ export function useReadingProgress(
   const retry = useCallback(() => saveNow.current(), []);
   useEffect(() => {
     if (!token || !active) return;
-    const controller = new AbortController();
+    let disposed = false;
+    let inFlight = false;
+    let flushPending = false;
     const url = `${env.NEXT_PUBLIC_API_URL}/api/v1/library/catalog/${documentId}/progress`;
-    const request = (page: number, keepalive: boolean): Promise<Response> =>
+    const request = (page: number): Promise<Response> =>
       fetch(url, {
         method: "PATCH",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body: JSON.stringify({ page } satisfies ReaderProgressRequest),
         cache: "no-store",
-        keepalive,
-        signal: keepalive
-          ? undefined
-          : AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
+        keepalive: true,
+        signal: AbortSignal.timeout(15000),
       });
-    async function save(): Promise<void> {
-      if (inFlight.current || latest.current === saved.current || controller.signal.aborted) return;
-      inFlight.current = true;
+    async function save(flush = false): Promise<void> {
+      if (inFlight) {
+        flushPending ||= flush;
+        return;
+      }
+      if (latest.current === saved.current || (disposed && !flush)) return;
+      inFlight = true;
       const page = latest.current;
-      setStatus("saving");
+      if (!disposed) setStatus("saving");
       try {
-        const response = await request(page, false);
+        const response = await request(page);
         if (!response.ok) throw new Error("Progress unavailable");
         const result = openedSchema.parse(await response.json());
         if (result.document_id !== documentId || result.last_page_read !== page)
           throw new Error("Position mismatch");
-        if (!controller.signal.aborted) {
-          saved.current = page;
-          setStatus(latest.current === page ? "saved" : "pending");
-        }
+        saved.current = page;
+        if (!disposed) setStatus(latest.current === page ? "saved" : "pending");
       } catch {
-        if (!controller.signal.aborted) setStatus("error");
+        if (!disposed) setStatus("error");
       } finally {
-        inFlight.current = false;
+        inFlight = false;
+        const needsFlush = flushPending && latest.current !== page;
+        flushPending = false;
+        if (needsFlush) void save(true);
       }
     }
     function flush(): void {
-      if (latest.current !== saved.current)
-        void request(latest.current, true).catch(() => undefined);
+      // A pagehide flush must not race an older save for this document.
+      void save(true);
     }
     function visibility(): void {
       if (document.visibilityState === "hidden") flush();
@@ -78,7 +82,7 @@ export function useReadingProgress(
     document.addEventListener("visibilitychange", visibility);
     return () => {
       clearInterval(timer);
-      controller.abort();
+      disposed = true;
       window.removeEventListener("pagehide", flush);
       document.removeEventListener("visibilitychange", visibility);
       flush();

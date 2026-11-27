@@ -222,9 +222,6 @@ async def test_stream_errors_finish_with_done_without_switching_after_text(  # [
     monkeypatch: pytest.MonkeyPatch,  # [CHAT FIX 2]
     scenario: str,  # [CHAT FIX 2]
 ) -> None:  # [CHAT FIX 2]
-    if scenario == "all_hang":  # [CHAT FIX 2]
-        monkeypatch.setitem(settings.__dict__, "CHAT_TOTAL_TIMEOUT_S", 0.04)  # [CHAT FIX 2]
-
     async def chunks() -> AsyncIterator[str]:  # [CHAT FIX 2]
         if scenario == "mid_answer":  # [CHAT FIX 2]
             yield "Already delivered."  # [CHAT FIX 2]
@@ -233,7 +230,17 @@ async def test_stream_errors_finish_with_done_without_switching_after_text(  # [
 
     call = AsyncMock(side_effect=lambda *args: ([], chunks()))  # [CHAT FIX 2]
     monkeypatch.setattr(stream_engine, "_call_gemma_turn", call)  # [CHAT FIX 2]
-    tenant_state.ai.side_effect = stream_engine.stream_agentic_chat  # [CHAT FIX 2]
+
+    def stream_with_generation_deadline(
+        **kwargs: object,
+    ) -> AsyncIterator[tuple[str, dict[str, object], str]]:
+        if scenario == "all_hang":
+            # Keep the artificial hang deadline on generation. Applying it to
+            # preflight and retrieval makes the fixture exercise a different phase.
+            kwargs["deadline"] = asyncio.get_running_loop().time() + 0.04
+        return stream_engine.stream_agentic_chat(**kwargs)
+
+    tenant_state.ai.side_effect = stream_with_generation_deadline
     started = time.monotonic()  # [CHAT FIX 2]
     # Use the initialized async client so the deadline measures the request,
     # not the synchronous client's first thread/portal imports.
