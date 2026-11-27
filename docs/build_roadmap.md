@@ -213,7 +213,7 @@ Phase numbers describe the long-term roadmap. The [V1 acceptance ledger](v1-stab
 | **10A** | Student Home (Web)            | Implemented / hosted cross-feature acceptance pending | Profile-scoped recents, agenda, conversation entry and study activity                                    | A new student sees authorized materials and timetable                          |
 | **10B** | PDF Reader (Web)              |     Locally verified / hosted and device pending      | 4-layer virtualized reader, highlights, AI sidebar, snip-to-chat                                         | Student opens, reads, highlights, and Snips to Chat                            |
 | **11**  | AI Chat Interface (Web)       |    Locally verified / hosted and academic pending     | `assistant-ui`, streaming, `<BranchPicker />`, voice, generative UI skills                               | Student chats with the AI; branch navigation works                             |
-| **12**  | Learn Mode (Web)              |                   Deferred from V1                    | Section outline, explanations, check questions, mastery ring                                             | Student studies a section and answers recall checks                            |
+| **12**  | PDF Reader Learn Mode         |                   Deferred from V1                    | Section outline, explanations, check questions, mastery ring                                             | Student studies a section and answers recall checks                            |
 | **13**  | Quiz System (Web)             |    Locally verified / hosted and academic pending     | Async ARQ job, 5 formats, timed interface, results, share card                                           | Student generates and completes a quiz                                         |
 | **14**  | Notes (Web)                   |                   Deferred from V1                    | Tiptap editor, idb-keyval offline, sync-on-reconnect                                                     | Student writes, edits, and syncs a note                                        |
 | **15**  | Timetable + Dashboard (Web)   |        Implemented / see V1 acceptance ledger         | Schedule engine, home page, recents carousel, tasks list                                                 | Home page shows real timetable and recent activity                             |
@@ -1315,7 +1315,7 @@ User-selected references and the latest sidebar/card corrections are recorded in
 - [x] Route loading skeletons and friendly 404/error recovery.
 - [x] Shared Home/chat draft composer, sidebar New chat and keyboard page search. The user removed the earlier floating logo shortcut on 24 October; sidebar New chat is the current entry point.
 - [x] Framer Motion route transitions respect reduced motion.
-- [x] Reference-shaped document card grid, Learn cards and Activities study-streak/agenda preview; labelled samples never persist or invoke inference.
+- [x] Document cards and Activities render authorized library and academic data. Home Learn remains a preserved prototype pending an inclusion decision.
 
 22 October shared-theme follow-up: promote the approved Home charcoal canvas to the shared dark-theme token for every page; remove its Home-only color override. Existing secondary card/sidebar surfaces, Light/Sepia and persisted `oled_dark` preference mapping remain compatible. See [verification](dashboard-refinement-2026-10-22.md).
 
@@ -1333,7 +1333,7 @@ Windows follow-up: fix rendering under Uvicorn's reload selector loop; the user 
 ### 10A.1 Layout & Navigation Shell
 
 - [x] Implement app shell sidebar layout for web (collapsible).
-- [x] Implement the user-approved responsive mobile navigation, including Home study-tool links and Learn only in explicit demo mode; account access uses the profile menu. This supersedes the original fixed five-tab proposal.
+- [x] Implement the user-approved responsive mobile navigation, including Home study-tool links; account access uses the profile menu. This supersedes the original fixed five-tab proposal.
 - [x] Implement the user-approved sidebar account/initials button with profile/settings/help/logout popup, superseding top-bar notification/profile icons.
 - [x] Implement active route highlighting in navigation.
 - [x] Implement auth/profile/onboarding guards; unauthenticated users go to `/login`.
@@ -1343,7 +1343,7 @@ Windows follow-up: fix rendering under Uvicorn's reload selector loop; the user 
 - [x] Implement the approved greeting with student name; university/level details are available in the profile menu.
 - [x] Implement the approved five-column recent-document card grid with actual private PDF thumbnails, scoped browser caching and a labelled library fallback. This supersedes the original horizontal carousel.
 - [x] Implement the shared Home composer routing a memory-only draft into AI Chat.
-- [x] Implement the timetable/task Activities widget with loading/error/retry states and sample previews only when `NEXT_PUBLIC_DEMO_MODE=true`.
+- [x] Implement the timetable/task Activities widget with loading, error, retry and authoritative empty states.
 - [x] Render owner-scoped tasks in the Activities task tab; creation and completion use Phase 15 FastAPI endpoints.
 - [ ] Implement "Continue Studying" card (last read document + page)
 - [ ] Implement AI usage summary mini widget (credits used today)
@@ -1527,7 +1527,7 @@ The completed boxes below record tested implementation scope, not full Phase 11 
 
 ---
 
-## 🧠 PHASE 12 — Learn Mode
+## 🧠 PHASE 12 — PDF Reader Learn Mode (deferred from V1)
 
 > ⚠️ **Scope Clarification (Option A)**: Phase 12 builds **BOTH the Backend Learn Mode Engine & APIs (`apps/api/app/routers/learn.py`, ARQ generation workers) AND the Frontend PDF Reader Tab Interface**.
 
@@ -1634,7 +1634,7 @@ Following explicit user approval, Supabase CLI applied `20261026100000_quiz_life
 
 The V1 Planner loads the institution's weekly schedule from FastAPI. Planner and Home use the authenticated institution and level, active academic term and date-effective classes. Governance publishes and removes timetable entries. See the [Stage 5 results](v1-stabilization-stage-5-2026-11-27.md#timetable-and-product-integration). Tasks and Streaks remain available pending a founder decision.
 
-2 November 2026 implementation slice: student task CRUD, task favorites, the recurring timetable read/admin CRUD APIs, a task manager inside one Settings-sized Study Planner modal, and a completed-task streak heatmap are implemented. The modal uses `/app?modal=planner&tab=tasks` or `/app?modal=planner&tab=timetable`; separate Tasks/Timetable navigation entries are omitted. The API is versioned under `/api/v1`; student task changes derive user/university scope from the verified API identity. Streak activity follows the selected browser IANA timezone and reflects completed tasks only; actual study duration is not recorded. `NEXT_PUBLIC_DEMO_MODE` defaults to `false`. The new timetable columns and task favorite field are in a mirrored migration. API tests, migration application, staging/device journeys and the full Home aggregator (including recents) remain open.
+2 November 2026 implementation slice: student task CRUD, task favorites, the recurring timetable read/admin CRUD APIs, a task manager inside one Settings-sized Study Planner modal, and a completed-task streak heatmap are implemented. The modal uses `/app?modal=planner&tab=tasks` or `/app?modal=planner&tab=timetable`; separate Tasks/Timetable navigation entries are omitted. The API is versioned under `/api/v1`; student task changes derive user/university scope from the verified API identity. Streak activity follows the selected browser IANA timezone and reflects completed tasks only; actual study duration is not recorded. The new timetable columns and task favorite field are in a mirrored migration. API tests, migration application, staging/device journeys and the full Home aggregator (including recents) remain open.
 
 ### 15.1 Backend Timetable & Dashboard APIs (`apps/api/app/routers/academic.py`)
 

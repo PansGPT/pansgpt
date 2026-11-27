@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { Bookmark, ArrowRight } from "lucide-react";
-import { StudyArt } from "@/components/shell/study-art";
+import { StudyArt } from "./study-art";
 import type { LearnArticle } from "./learn-content";
 
 export function LearnCard({

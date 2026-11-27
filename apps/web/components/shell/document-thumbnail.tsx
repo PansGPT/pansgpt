@@ -116,7 +116,7 @@ export function DocumentThumbnail({
               ? failedDocument === documentId
                 ? "Preview unavailable"
                 : "Loading preview…"
-              : "Sample document"}
+              : "Preview unavailable"}
           </span>
         </span>
       )}

@@ -49,24 +49,11 @@ test("verified workspace navigation, profile, account themes, failures and mobil
     page.getByRole("heading", { name: /^Good (morning|afternoon|evening), Shell$/ })
   ).toBeVisible();
 
-  const demo = process.env.NEXT_PUBLIC_DEMO_MODE === "true";
-  if (demo) {
-    await expect(page.locator(".dashboard-recent-card")).toHaveCount(6);
-    await expect(page.locator(".dashboard-recent-grid")).toHaveCSS("display", "grid");
-  } else {
-    await expect(
-      page.getByRole("heading", { name: "Your next session starts here" })
-    ).toBeVisible();
-  }
+  await expect(page.getByRole("heading", { name: "Your next session starts here" })).toBeVisible();
   await expect(
     page.getByRole("heading", { name: "Recently opened documents", exact: true })
   ).toBeVisible();
-  const learnPreview = page.getByRole("heading", { name: "Learn preview", exact: true });
-  if (demo) {
-    await expect(learnPreview).toBeVisible();
-  } else {
-    await expect(learnPreview).toHaveCount(0);
-  }
+  await expect(page.locator('a[href="/app/learn"]')).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Activities", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Notifications", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Open profile", exact: true })).toHaveCount(0);
@@ -81,7 +68,7 @@ test("verified workspace navigation, profile, account themes, failures and mobil
   const sidebar = page.getByRole("complementary", { name: "Workspace sidebar" });
   await expect(
     sidebar.getByRole("heading", {
-      name: demo ? "Recent chats Sample" : "Recent chats",
+      name: "Recent chats",
       exact: true,
     })
   ).toBeVisible();
@@ -93,15 +80,6 @@ test("verified workspace navigation, profile, account themes, failures and mobil
   await newChat.focus();
   await expect(newChat).toBeFocused();
   await expect(newChat).toHaveAttribute("href", "/app/chat");
-  if (demo) {
-    await page.locator(".dashboard-recent-card").first().click();
-    await expect(
-      page.getByRole("dialog", { name: "Pharmacology Notes", exact: true })
-    ).toContainText("Sample content");
-    await page.keyboard.press("Escape");
-    await expect(page.locator(".dashboard-recent-card").first()).toBeFocused();
-  }
-
   await page.getByRole("button", { name: "Collapse sidebar" }).click();
   await expect(page.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
   expect(
@@ -239,13 +217,9 @@ test("verified workspace navigation, profile, account themes, failures and mobil
         await expect(page.getByLabel("Study question")).toBeFocused();
       }
       await page.goto("/app");
-      if (demo) {
-        await expect(page.locator(".dashboard-recent-card")).toHaveCount(6);
-      } else {
-        await expect(
-          page.getByRole("heading", { name: "Your next session starts here" })
-        ).toBeVisible();
-      }
+      await expect(
+        page.getByRole("heading", { name: "Your next session starts here" })
+      ).toBeVisible();
     }
     await openAppearance(page);
   }

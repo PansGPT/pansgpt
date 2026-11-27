@@ -1,11 +1,10 @@
 import React, { createContext, useContext, useState, useEffect, useSyncExternalStore } from "react";
 import { useTheme, localTodayIso, addDateDays } from "@pansgpt/ui/shell";
 const params = new URLSearchParams(location.search);
-const initialState = params.get("state") || "sample";
+const initialState = params.get("state") || "empty";
 const DataContext = createContext(null);
 export const env = {
   NEXT_PUBLIC_API_URL: "http://127.0.0.1:4178",
-  NEXT_PUBLIC_DEMO_MODE: globalThis.__PREVIEW_DEMO_MODE__ ?? "true",
 };
 const fixtureToday = localTodayIso();
 const previewDocuments = globalThis.__PREVIEW_DOCUMENTS__ || [];
@@ -123,13 +122,13 @@ export function DashboardProvider({ children }) {
     activityFrom: addDateDays(fixtureToday, -89),
     currentStreakDays: 0,
     completeTask: async () => {},
-    activityError: false,
+    activityError: state === "unavailable",
     loading: state === "loading",
-    recentError: false,
-    eventsError: state === "error",
+    recentError: state === "unavailable",
+    eventsError: state === "error" || state === "unavailable",
     reload: () => {
       setState("loading");
-      setTimeout(() => setState("sample"), 250);
+      setTimeout(() => setState("empty"), 250);
     },
   };
   return <DataContext.Provider value={value}>{children}</DataContext.Provider>;
@@ -151,7 +150,7 @@ export function useRecentChats() {
       .filter((chat) => !chat.archived_at && !chat.deleted)
       .sort((a, b) => Number(b.is_pinned) - Number(a.is_pinned)),
     loading: false,
-    error: false,
+    error: initialState === "unavailable",
   };
 }
 export function usePathname() {

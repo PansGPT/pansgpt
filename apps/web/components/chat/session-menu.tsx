@@ -174,11 +174,6 @@ export function ChatSessionMenu({
                   ? "study-chat-title-menu"
                   : "shell-chat-menu"
             }
-            title={
-              disabled && !titleTrigger && !compactTrigger
-                ? "Sample conversation. Start your own chat to use these controls."
-                : undefined
-            }
             disabled={disabled || busy}
             aria-label={
               titleTrigger || compactTrigger ? "Conversation options" : `Options for ${chat.title}`

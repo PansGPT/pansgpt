@@ -2,7 +2,8 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import "@pansgpt/ui/styles.css";
 import "@/components/governance/governance.css";
-import { GovernancePreview } from "@/components/governance/preview";
+import { GovernanceFixture } from "./workspace-fixture";
+import "./fixture.css";
 import { GovernanceWorkspace } from "@/components/governance/workspace";
 import { createGovernanceApi } from "@/lib/governance-api";
 import { usePathname } from "next/navigation";
@@ -50,6 +51,6 @@ createRoot(document.getElementById("root")).render(
       section="materials"
     />
   ) : (
-    <GovernancePreview />
+    <GovernanceFixture />
   )
 );

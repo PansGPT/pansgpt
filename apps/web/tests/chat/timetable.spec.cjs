@@ -105,14 +105,41 @@ test("narrow mobile distinguishes an outage from an empty day and retries the sa
   await expect(page).not.toHaveURL(/modal=planner/);
 });
 
-test("release Home shows genuine empty states and excludes the Learn demo", async ({ page }) => {
-  await page.addInitScript(() => {
-    window.__PREVIEW_DEMO_MODE__ = "false";
-  });
+test("Home shows genuine empty states with no Learn link", async ({ page }) => {
   await page.goto("/app");
   await expect(page.getByRole("heading", { name: "Your next session starts here" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Learn preview" })).toHaveCount(0);
   await expect(page.getByText("No chats yet.").first()).toBeVisible();
   await expect(page.locator('a[href="/app/learn"]')).toHaveCount(0);
   await expect(page.locator(".dashboard-sample-badge")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Study streak" })).toContainText("0 day streak");
+  await expect(page.getByRole("heading", { name: "No upcoming classes" })).toBeVisible();
+});
+
+test("Home reports unavailable materials and study data without showing empty values", async ({
+  page,
+}) => {
+  await page.goto("/app?state=unavailable");
+  await expect(page.getByText("We couldn't load your recent materials.")).toBeVisible();
+  await expect(page.getByText("Study activity is unavailable.")).toBeVisible();
+  await expect(page.getByText("0 day streak")).toHaveCount(0);
+  await expect(page.getByText("Your next session starts here")).toHaveCount(0);
+  await expect(page.getByText("Chat history is unavailable.").first()).toBeVisible();
+});
+
+test("mobile Chat recents distinguish empty history from an unavailable response", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 740 });
+  await page.goto("/app/chat");
+  const recent = page.getByRole("region", { name: "Recent", exact: true });
+  await expect(recent.getByText("Your chats and opened documents will appear here.")).toBeVisible();
+  await expect(recent.locator(".study-chat-recent-card")).toHaveCount(0);
+
+  await page.goto("/app/chat?state=unavailable");
+  await expect(recent.getByRole("alert")).toContainText("Some recent activity couldn't be loaded.");
+  await expect(recent.getByText("Your chats and opened documents will appear here.")).toHaveCount(
+    0
+  );
+  await expect(recent.locator(".study-chat-recent-card")).toHaveCount(0);
 });

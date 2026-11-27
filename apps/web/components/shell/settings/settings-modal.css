@@ -720,13 +720,6 @@
   font-weight: 600;
   line-height: 1.3;
 }
-.settings-sample-badge {
-  padding: 3px 7px;
-  border: 1px solid var(--border-secondary);
-  border-radius: 5px;
-  color: var(--text-tertiary-600);
-  font-size: 10px;
-}
 .settings-storage-meter {
   display: flex;
   gap: 3px;

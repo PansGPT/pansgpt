@@ -2,9 +2,9 @@
 import { useMemo } from "react";
 import { usePathname, useSearchParams, useRouter } from "next/navigation";
 import type { GovernanceRole } from "@pansgpt/types";
-import { createGovernanceDemo } from "@/lib/governance-demo";
-import { GovernanceWorkspace } from "./workspace";
-export function GovernancePreview(): React.ReactElement {
+import { createGovernanceFixture } from "./governance-data";
+import { GovernanceWorkspace } from "@/components/governance/workspace";
+export function GovernanceFixture(): React.ReactElement {
   const query = useSearchParams();
   const path = usePathname();
   const router = useRouter();
@@ -13,7 +13,7 @@ export function GovernancePreview(): React.ReactElement {
     requested === "super_admin" || requested === "standard" || requested === "lecturer"
       ? requested
       : "senior";
-  const adapter = useMemo(() => createGovernanceDemo(role), [role]);
+  const adapter = useMemo(() => createGovernanceFixture(role), [role]);
   return (
     <>
       <div className="gov-preview-role">
@@ -31,10 +31,10 @@ export function GovernancePreview(): React.ReactElement {
           </select>
         </label>
       </div>
+      <p className="gov-fixture-label">Sample workspace &middot; Changes reset on refresh</p>
       <GovernanceWorkspace
         key={role}
         adapter={adapter}
-        demo
         section={path.split("/")[2] || "overview"}
       />
     </>

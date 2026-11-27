@@ -339,7 +339,7 @@ It targets **students**, **lecturers**, and **university administrators** at mul
 2. **Google Drive as file storage** — not scalable, hard to manage, no CDN, no fine-grained access
 3. **No structured task queue** — quiz generation and embedding are ad-hoc async
 4. **Backend deployment undocumented** — no Dockerfile strategy, no clear host
-5. **Learn Mode UI not merged** — feature split across branches
+5. **PDF Reader Learn Mode deferred** — structured study design and database foundations exist. The Home Learn editorial prototype is separate and its V1 scope is pending.
 6. **Electron + PWA + Web = 3 targets** — no unified strategy
 7. **Web search disabled but code is live** — messy feature gate
 8. **No frontend error monitoring** — Sentry is backend-only
@@ -354,7 +354,7 @@ It targets **students**, **lecturers**, and **university administrators** at mul
 
 ### 🗂️ Sections Tracker
 
-These checkmarks record design coverage. Use the [V1 acceptance ledger](v1-stabilization-stage-5-2026-11-27.md#v1-acceptance-ledger) for implementation and release status. Learn Mode, standalone Notes, native mobile and desktop are outside V1. Tasks and Streaks remain implemented and available while the founders consider deferral.
+These checkmarks record design coverage. Use the [V1 acceptance ledger](v1-stabilization-stage-5-2026-11-27.md#v1-acceptance-ledger) for implementation and release status. PDF Reader Learn Mode, standalone Notes, native mobile and desktop are outside V1. Home Learn is an extracurricular editorial feature with V1 inclusion pending. Its archived prototype has no live route or publishing workflow. Tasks and Streaks remain implemented and available while the founders consider deferral.
 
 - [x] **Section 1: Stack Decisions**
 - [x] **Section 2: System Architecture**
@@ -1935,7 +1935,7 @@ All 3 themes apply correctly, keyboard nav works on all components, Storybook (o
 
 The subsequent [guided-onboarding revision](auth-guided-onboarding-2026-10-21.md) presents name, university, academic level and review/agreement as separate full-page steps. Drafts remain in component memory across Back/Edit navigation; only final confirmation calls the existing onboarding API. Mobile auth uses the original legacy diagonal animation/typing welcome composition on a green canvas, with white sliding forms. Desktop uses a green artwork panel with a horizontally centered, lowered tracing logo and a stronger bottom fade, plus a flat white form area. Appearance controls are omitted; the fixed auth palette preserves saved app theme preferences.
 
-The user-authorized [Phase 9.3 shell](phase-9-3-app-shell-2026-10-21.md) follows the latest [reference direction](design-system/app-shell-direction-2026-10-21.md): a PansGPT sidebar with Recent chats, independent opened-document cards, Learn cards, Activities, a bottom-right circular logo shortcut and pinned sidebar account menu and a mobile message composer. Teamspaces, Private and header notification/profile controls are omitted. Search sits beside Recent chats. The calendar becomes an intensity-based study streak heatmap; completed tasks are real data, while daily study-hour capture remains open. Explicitly labelled Sample previews fill missing content without writes or inference. Existing owner-scoped `user_preferences.theme` stores `oled_dark` for UI `dark`; API profile verification gates the workspace. This supersedes older top-navigation and three-action-bar composition descriptions for this shell. Phase 10's aggregate API, realtime, offline and performance requirements remain open. Verification is recorded separately.
+The user-authorized [Phase 9.3 shell](phase-9-3-app-shell-2026-10-21.md) follows the latest [reference direction](design-system/app-shell-direction-2026-10-21.md): a PansGPT sidebar with Recent chats, independent opened-document cards, Activities, a bottom-right circular logo shortcut and pinned sidebar account menu and a mobile message composer. Teamspaces, Private and header notification/profile controls are omitted. Search sits beside Recent chats. The calendar becomes an intensity-based study streak heatmap; completed tasks are real data, while daily study-hour capture remains open. Missing activity shows genuine empty or error states. Existing owner-scoped `user_preferences.theme` stores `oled_dark` for UI `dark`; API profile verification gates the workspace. This supersedes older top-navigation and three-action-bar composition descriptions for this shell. Phase 10's aggregate API, realtime, offline and performance requirements remain open. Verification is recorded separately.
 
 ### 3.1 Auth Strategy Overview
 
@@ -4260,7 +4260,7 @@ GET    /api/documents/{id}/outline              ← Get AI-generated section out
 
 ---
 
-## 🧠 SECTION 10 — LEARN MODE
+## 🧠 SECTION 10 — PDF READER LEARN MODE (DEFERRED FROM V1)
 
 > **Product Stance**: **The Socratic Step-by-Step Document Mastery Engine**  
 > Learn Mode bridges the gap between passive reading and active knowledge retention. Designed specifically for information-dense university materials (medical physiology, pharmacokinetics, case law, engineering manuals), Learn Mode decomposes multi-chapter documents into structured, bite-sized study sections. For each section, the engine synthesizes Socratic explanations, administers targeted active-recall check questions, performs instantaneous AI grading with misconception identification, and dynamically schedules spaced repetition retests for weak concepts.

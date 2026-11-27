@@ -140,7 +140,7 @@ export function ChatLibraryPicker({
 
   const { data, error, loading } = useCatalog(params, revision + retryCount, open);
 
-  // Distinct courses derived from response + demo test courses for scrolling verification
+  // Include courses from the catalog response and the current list of documents.
   const courses = useMemo(() => {
     const map = new Map<string, string>();
     for (const c of data?.courses ?? []) {

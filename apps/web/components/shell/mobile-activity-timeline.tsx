@@ -83,57 +83,6 @@ function eventRow(event: DashboardTimelineEvent, now: number): TimelineRow {
   };
 }
 
-function sampleRows(today: string, tasks: boolean): TimelineRow[] {
-  // Illustrative schedule only, explicitly marked Sample by the parent section.
-  const rows: TimelineRow[] = [
-    {
-      id: "sample-mobile-pharmacology",
-      title: "Pharmacology",
-      date: today,
-      eventId: "sample-mobile-pharmacology",
-      kind: "class",
-      minutes: 540,
-      detail: "Lecture",
-      status: "Ongoing",
-      tone: "brand",
-    },
-    {
-      id: "sample-mobile-clinical",
-      title: "Clinical Pharmacy",
-      date: today,
-      eventId: "sample-mobile-clinical",
-      kind: "class",
-      minutes: 660,
-      detail: "Lecture",
-      status: "1h 59m",
-      tone: "blue",
-    },
-    {
-      id: "sample-mobile-study",
-      title: "Self Study",
-      date: today,
-      eventId: "sample-mobile-study",
-      kind: "task",
-      minutes: 840,
-      detail: "Library",
-      status: "3h",
-      tone: "purple",
-    },
-    {
-      id: "sample-mobile-notes",
-      title: "Review Notes",
-      date: today,
-      eventId: "sample-mobile-notes",
-      kind: "task",
-      minutes: 960,
-      detail: "Notes",
-      status: "1h",
-      tone: "neutral",
-    },
-  ];
-  return tasks ? rows.slice(2) : rows;
-}
-
 function clockLabel(minutes: number | null): string {
   if (minutes === null) return "All day";
   const hours = Math.floor(minutes / 60);
@@ -144,14 +93,12 @@ export function MobileActivityTimeline({
   events,
   tab,
   today,
-  sample,
   onCompleteTask,
   onSelectTask,
 }: {
   events: DashboardTimelineEvent[];
   tab: "timetable" | "tasks";
   today: string;
-  sample: boolean;
   onCompleteTask: (taskId: string) => Promise<void>;
   onSelectTask?: (taskId: string) => void;
 }): React.ReactElement {
@@ -160,20 +107,18 @@ export function MobileActivityTimeline({
     const timer = setInterval(() => setNow(Date.now()), 60000);
     return () => clearInterval(timer);
   }, []);
-  const rows = sample
-    ? sampleRows(today, tab === "tasks")
-    : events
-        .filter((event) => event.kind === (tab === "tasks" ? "task" : "class"))
-        .map((event) => eventRow(event, now))
-        .sort((left, right) => {
-          if (!left.date && !right.date) return (left.minutes ?? 1440) - (right.minutes ?? 1440);
-          if (!left.date) return 1;
-          if (!right.date) return -1;
-          return (
-            left.date.localeCompare(right.date) || (left.minutes ?? 1440) - (right.minutes ?? 1440)
-          );
-        })
-        .slice(0, 5);
+  const rows = events
+    .filter((event) => event.kind === (tab === "tasks" ? "task" : "class"))
+    .map((event) => eventRow(event, now))
+    .sort((left, right) => {
+      if (!left.date && !right.date) return (left.minutes ?? 1440) - (right.minutes ?? 1440);
+      if (!left.date) return 1;
+      if (!right.date) return -1;
+      return (
+        left.date.localeCompare(right.date) || (left.minutes ?? 1440) - (right.minutes ?? 1440)
+      );
+    })
+    .slice(0, 5);
   const dates = [...new Set(rows.map((row) => row.date))];
   if (!rows.length)
     return (
@@ -183,10 +128,7 @@ export function MobileActivityTimeline({
       </div>
     );
   return (
-    <div
-      className="dashboard-timeline"
-      aria-label={`${sample ? "Sample " : ""}${tab === "tasks" ? "tasks" : "timetable"}`}
-    >
+    <div className="dashboard-timeline" aria-label={`${tab === "tasks" ? "tasks" : "timetable"}`}>
       {dates.map((date) => (
         <section key={date || "no-due-date"} className="dashboard-timeline-day">
           <header>
@@ -222,10 +164,10 @@ export function MobileActivityTimeline({
                   </span>
                   <div
                     className="dashboard-timeline-content"
-                    role={row.kind === "task" && onSelectTask && !sample ? "button" : undefined}
-                    tabIndex={row.kind === "task" && onSelectTask && !sample ? 0 : undefined}
+                    role={row.kind === "task" && onSelectTask ? "button" : undefined}
+                    tabIndex={row.kind === "task" && onSelectTask ? 0 : undefined}
                     onClick={() => {
-                      if (row.kind === "task" && onSelectTask && !sample) {
+                      if (row.kind === "task" && onSelectTask) {
                         onSelectTask(row.eventId);
                       }
                     }}
@@ -233,7 +175,6 @@ export function MobileActivityTimeline({
                       if (
                         row.kind === "task" &&
                         onSelectTask &&
-                        !sample &&
                         (e.key === "Enter" || e.key === " ")
                       ) {
                         e.preventDefault();
@@ -245,7 +186,7 @@ export function MobileActivityTimeline({
                       <h4>{row.title}</h4>
                       <p>{row.detail}</p>
                     </div>
-                    {row.kind === "task" && !sample && (
+                    {row.kind === "task" && (
                       <button
                         type="button"
                         className="dashboard-timeline-complete"

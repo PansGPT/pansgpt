@@ -99,7 +99,6 @@ function Workspace({
   if (sidebar.pathname !== pathname) setSidebar({ ...sidebar, pathname, libraryExpanded: false });
   const inLibrary = pathname === "/app/library" || pathname.startsWith("/app/library/");
   const inReader = /^\/app\/library\/[^/]+\/read\/?$/.test(pathname);
-  const inLearn = pathname === "/app/learn" || pathname.startsWith("/app/learn/");
   const inQuiz = pathname === "/app/quiz" || pathname.startsWith("/app/quiz/");
   // Library keeps its course navigation visible and starts with a compact app rail.
   // A temporary expansion here must not overwrite the user's choice on other pages.
@@ -402,7 +401,6 @@ function Workspace({
         data-home={pathname === "/app"}
         data-library={inLibrary}
         data-reader={inReader}
-        data-learn={inLearn}
         data-quiz={inQuiz}
         data-preferred-collapsed={sidebar.preferredCollapsed}
       >
@@ -433,7 +431,7 @@ function Workspace({
           </button>
         )}
         <div className="shell-workspace">
-          {!inLearn && !inQuiz && !inReader && (
+          {!inQuiz && !inReader && (
             <header className="shell-topbar">
               <div className="shell-mobile-brand">
                 <Brand />
@@ -472,7 +470,7 @@ function Workspace({
               <MobileHomeChat />
             </Suspense>
           )}
-          {pathname !== "/app/chat" && pathname !== "/app" && !inLibrary && !inLearn && !inQuiz && (
+          {pathname !== "/app/chat" && pathname !== "/app" && !inLibrary && !inQuiz && (
             <form
               className="shell-mobile-composer p-study-composer"
               onSubmit={(event) => {

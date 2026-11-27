@@ -1,9 +1,9 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft, BookOpen, PlayCircle, Lightbulb, MessageSquare } from "lucide-react";
-import { StudyArt } from "@/components/shell/study-art";
-import { getArticleBySlug, learnArticles } from "@/components/learn/learn-content";
-import "@/components/learn/learn.css";
+import { StudyArt } from "./study-art";
+import { getArticleBySlug, learnArticles } from "./learn-content";
+import "./learn.css";
 
 /* ─── Lesson bodies ──────────────────────────────────────────────── */
 

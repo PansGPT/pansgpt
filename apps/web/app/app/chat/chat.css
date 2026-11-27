@@ -314,14 +314,6 @@
   color: var(--utility-purple-600);
   background: var(--utility-purple-100);
 }
-.study-chat-recent-icon[data-kind="Quiz"] {
-  color: var(--utility-blue-600);
-  background: var(--utility-blue-100);
-}
-.study-chat-recent-icon[data-kind="Notes"] {
-  color: var(--utility-purple-600);
-  background: var(--utility-purple-100);
-}
 .study-chat-recent-copy {
   display: flex;
   flex-direction: column;

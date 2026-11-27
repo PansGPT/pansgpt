@@ -1,4 +1,9 @@
 import { test, expect } from "@playwright/test";
+test("retired application preview routes and Learn assets are unavailable", async ({ request }) => {
+  expect((await request.get("/admin-preview")).status()).toBe(404);
+  expect((await request.get("/learn/clinical-case.jpg")).status()).toBe(404);
+});
+
 test("auth stays green and white without changing saved app preferences", async ({ page }) => {
   for (const saved of ["light", "dark", "sepia"]) {
     await page.goto("/login");

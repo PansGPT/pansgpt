@@ -85,7 +85,6 @@ function display(key: string, value: string): string {
   return value;
 }
 
-/** The production entry never imports or falls back to demo data. */
 export function GovernanceEntry({
   section = "overview",
   portal,
@@ -126,7 +125,6 @@ export function GovernanceWorkspace(props: {
   adapter: GovernanceAdapter;
   section?: string;
   portal?: string;
-  demo?: boolean;
 }): React.ReactElement {
   return (
     <ThemeProvider>
@@ -139,12 +137,10 @@ function Workspace({
   adapter,
   section = "overview",
   portal,
-  demo = false,
 }: {
   adapter: GovernanceAdapter;
   section?: string;
   portal?: string;
-  demo?: boolean;
 }): React.ReactElement {
   const [revision, setRevision] = useState(0);
   const load = useCallback((signal: AbortSignal) => adapter.identity(signal), [adapter]);
@@ -209,8 +205,8 @@ function Workspace({
       </div>
     );
   const actor = identity.data;
-  const base = demo ? "/admin-preview" : baseFor(actor.role);
-  if (!demo && portal && base !== `/${portal}`)
+  const base = baseFor(actor.role);
+  if (portal && base !== `/${portal}`)
     return (
       <div className="gov-gate">
         <h1>Your workspace is ready</h1>
@@ -234,7 +230,6 @@ function Workspace({
   const navHref = (name: string) => {
     const next = new URLSearchParams();
     if (scope) next.set("university_id", scope);
-    if (demo) next.set("role", actor.role);
     return `${base}${name === "overview" ? "" : "/" + name}${next.size ? `?${next}` : ""}`;
   };
   const groups = [
@@ -359,13 +354,9 @@ function Workspace({
             <strong>{title}</strong>
           </div>
           <div className="gov-topbar-end">
-            {demo ? (
-              <span className="gov-demo">Sample workspace · Changes reset on refresh</span>
-            ) : (
-              <span className="gov-session">
-                {actor.role === "super_admin" ? "Platform access" : "University access"}
-              </span>
-            )}
+            <span className="gov-session">
+              {actor.role === "super_admin" ? "Platform access" : "University access"}
+            </span>
           </div>
         </header>
         <main id="governance-main" className="gov-main" tabIndex={-1}>
@@ -446,13 +437,10 @@ function ScopeSelector({
   const [searchValue, setSearchValue] = useState("");
   const [page, setPage] = useState(1);
   const router = useRouter();
-  const navigationQuery = useSearchParams();
   const picker = useRef<HTMLDetailsElement | null>(null);
   const selectScope = (id: string) => {
     const next = new URLSearchParams();
     if (id) next.set("university_id", id);
-    const role = navigationQuery.get("role");
-    if (base === "/admin-preview" && role) next.set("role", role);
     if (picker.current) picker.current.open = false;
     router.push(`${base}/${section}${next.size ? "?" + next.toString() : ""}`);
   };

@@ -1,4 +1,4 @@
-/** Deterministic synthetic data. Imported only by the explicit development preview. */
+/** Deterministic synthetic data. Imported only by the Playwright governance harness. */
 import type {
   GovernanceAction,
   GovernanceIdentity,
@@ -6,7 +6,7 @@ import type {
   GovernanceResource,
   GovernanceRole,
 } from "@pansgpt/types";
-import type { GovernanceAdapter } from "./governance-api";
+import type { GovernanceAdapter } from "@/lib/governance-api";
 
 const universityId = "019a7b20-1000-7000-8000-000000000001";
 const userId = "019a7b20-1000-7000-8000-000000000002";
@@ -34,7 +34,7 @@ const permitted: Record<GovernanceRole, GovernanceResource[]> = {
   standard: academic,
   lecturer: ["materials", "restrictions", "support"],
 };
-export function createGovernanceDemo(role: GovernanceRole = "senior"): GovernanceAdapter {
+export function createGovernanceFixture(role: GovernanceRole = "senior"): GovernanceAdapter {
   let sequence = 20;
   const data: Record<GovernanceResource, GovernanceRecord[]> = {
     invitations: [],

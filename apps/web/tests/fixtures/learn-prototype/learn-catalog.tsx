@@ -4,7 +4,6 @@ import { useState, useMemo } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
-  ChevronRight,
   Search,
   X,
   Briefcase,
@@ -20,16 +19,12 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { MobileProfileButton } from "@/components/shell/mobile-profile-button";
-import { getArticleBySlug, learnArticles } from "@/components/learn/learn-content";
-import { getLearnDemoActivity } from "@/components/learn/learn-demo";
+import { learnArticles } from "./learn-content";
 import { usePreferences } from "@/components/shell/use-preferences";
-import { StudyArt } from "@/components/shell/study-art";
-import { LearnCard } from "@/components/learn/learn-card";
-import "@/components/learn/learn.css";
+import { LearnCard } from "./learn-card";
+import "./learn.css";
 
 type FilterTab = "all" | "academics" | "clinical" | "career" | "saved" | "featured";
-
-const demoActivity = getLearnDemoActivity();
 
 const filterTabs: Array<{
   id: FilterTab;
@@ -51,9 +46,7 @@ export default function LearnPage(): React.ReactElement {
   const [activeTab, setActiveTab] = useState<FilterTab>("all");
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const [sortMode, setSortMode] = useState<"recent" | "duration">("recent");
-  const [bookmarkedSlugs, setBookmarkedSlugs] = useState<Set<string>>(
-    new Set(demoActivity.bookmarkedSlugs)
-  );
+  const [bookmarkedSlugs, setBookmarkedSlugs] = useState<Set<string>>(() => new Set());
   const [searchQuery, setSearchQuery] = useState("");
   const [showSearch, setShowSearch] = useState(false);
 
@@ -111,8 +104,6 @@ export default function LearnPage(): React.ReactElement {
 
     return list;
   }, [activeTab, searchQuery, sortMode, bookmarkedSlugs]);
-
-  const recentArticle = getArticleBySlug(demoActivity.recentArticleSlug);
 
   return (
     <div className="learn-mobile-view">
@@ -177,7 +168,6 @@ export default function LearnPage(): React.ReactElement {
       </header>
 
       <div className="learn-body-content">
-        <p className="learn-preview-notice">Sample bookmarks and reading progress</p>
         {/* ─── Search input (expandable) ─── */}
         {showSearch && (
           <div className="learn-mobile-search-bar">
@@ -272,46 +262,6 @@ export default function LearnPage(): React.ReactElement {
               />
             ))}
           </div>
-        )}
-
-        {/* ─── Floating Bottom Dock: "Recently Read" ─── */}
-        {recentArticle && (
-          <aside className="learn-bottom-dock" aria-label="Sample recently read guide">
-            <Link href={`/app/learn/${recentArticle.slug}`} className="learn-dock-content">
-              {/* Mini Card Thumbnail */}
-              <div
-                className="learn-dock-thumb"
-                data-theme={recentArticle.theme}
-                data-art={recentArticle.artKind}
-              >
-                <StudyArt kind={recentArticle.artKind} variant="square" />
-              </div>
-
-              {/* Title & Progress */}
-              <div className="learn-dock-info">
-                <span className="learn-dock-eyebrow">Sample reading activity</span>
-                <span className="learn-dock-title">{recentArticle.title}</span>
-                <div
-                  className="learn-dock-progress-bar"
-                  role="progressbar"
-                  aria-valuenow={demoActivity.readingProgressPercent}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-label="Sample reading progress"
-                >
-                  <div
-                    className="learn-dock-progress-fill"
-                    style={{ width: `${demoActivity.readingProgressPercent}%` }}
-                  />
-                </div>
-              </div>
-
-              {/* Right Chevron */}
-              <div className="learn-dock-action">
-                <ChevronRight size={18} aria-hidden="true" />
-              </div>
-            </Link>
-          </aside>
         )}
       </div>
     </div>

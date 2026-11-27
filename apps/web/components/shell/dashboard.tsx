@@ -3,7 +3,6 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  BookOpen,
   CalendarDays,
   ChevronRight,
   Circle,
@@ -15,19 +14,12 @@ import {
 } from "lucide-react";
 import { Skeleton, formatDateOnly, localTodayIso } from "@pansgpt/ui/shell";
 import type { StudentTaskDto } from "@pansgpt/types";
-import { env } from "@/env";
 import { useAuth } from "@/lib/auth-context";
 import { useDashboard } from "./dashboard-data";
-import { StudyArt } from "./study-art";
-import { learnArticles } from "@/components/learn/learn-content";
-import { LearnCard } from "@/components/learn/learn-card";
-import "@/components/learn/learn.css";
 import { MobileActivityTimeline, type DashboardTimelineEvent } from "./mobile-activity-timeline";
 import { StudyActivity } from "./study-activity";
 import { DocumentCard } from "./document-card";
-import { sampleDocuments, sampleActivities } from "./sample-data";
-import { SamplePreview } from "./sample-preview";
-import { mobileDestinations } from "./navigation";
+import { destinations } from "./navigation";
 import { useOpenPlannerModal } from "./planner-modal-context";
 import { formatTaskDue } from "./tasks-modal-view";
 type UpcomingEvent = DashboardTimelineEvent;
@@ -176,40 +168,14 @@ export function StudyDashboard(): React.ReactElement {
   const data = useDashboard();
   const openPlannerModal = useOpenPlannerModal();
   const today = data.today || localTodayIso();
-  const [preview, setPreview] = useState<string | null>(null);
   const [taskActionError, setTaskActionError] = useState(false);
   const [pressedDestination, setPressedDestination] = useState<string | null>(null);
-  const sampleRecent =
-    env.NEXT_PUBLIC_DEMO_MODE === "true" &&
-    !data.loading &&
-    !data.recentError &&
-    !data.recent.length;
-  const recentCards = sampleRecent
-    ? sampleDocuments.map((document, index) => ({
-        updated_at: `${today}T12:00:00`,
-        documents: { id: `sample-${index}`, title: document.title, updated_at: today },
-      }))
-    : data.recent;
   const [activityTab, setActivityTab] = useState<"timetable" | "tasks">("timetable");
-  const [bookmarkedSlugs, setBookmarkedSlugs] = useState<Set<string>>(
-    () => new Set(["clinical-case", "pharmacy-beyond-counter"])
-  );
-  const toggleBookmark = (slug: string, e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setBookmarkedSlugs((prev) => {
-      const next = new Set(prev);
-      if (next.has(slug)) next.delete(slug);
-      else next.add(slug);
-      return next;
-    });
-  };
   const [period] = useState(() => {
     const hour = new Date().getHours();
     return hour < 12 ? "morning" : hour < 17 ? "afternoon" : "evening";
   });
   async function completeFromActivity(taskId: string): Promise<void> {
-    if (taskId.startsWith("sample-")) return;
     setTaskActionError(false);
     try {
       await data.completeTask(taskId, true);
@@ -240,9 +206,6 @@ export function StudyDashboard(): React.ReactElement {
         .join(" · "),
     })),
   ];
-  const sampleEvents =
-    env.NEXT_PUBLIC_DEMO_MODE === "true" && !data.loading && !data.eventsError && !events.length;
-  if (sampleEvents) events.push(...sampleActivities(today));
   events.sort((left, right) => {
     if (!left.date && !right.date) return left.detail.localeCompare(right.detail);
     if (!left.date) return 1;
@@ -267,45 +230,10 @@ export function StudyDashboard(): React.ReactElement {
       .slice(0, 4);
   }, [data.tasks]);
 
-  const sampleTasksList = useMemo<StudentTaskDto[]>(() => {
-    if (!sampleEvents) return [];
-    return [
-      {
-        id: "sample-task-1",
-        title: "Self Study - Pharmacology",
-        subtitle: "Review mechanisms of action",
-        course_code: "PCO 411",
-        task_type: "reading",
-        due_date: today,
-        due_time: "14:00:00",
-        is_completed: false,
-        is_favorite: false,
-        completed_at: null,
-        source: "custom",
-        created_at: today,
-      },
-      {
-        id: "sample-task-2",
-        title: "Review Notes - Clinical Pharmacy",
-        subtitle: null,
-        course_code: "PCH 401",
-        task_type: "assignment",
-        due_date: today,
-        due_time: "16:00:00",
-        is_completed: false,
-        is_favorite: false,
-        completed_at: null,
-        source: "custom",
-        created_at: today,
-      },
-    ];
-  }, [sampleEvents, today]);
-
-  const displayedTasks = activeTasksList.length ? activeTasksList : sampleTasksList;
   return (
     <div className="study-dashboard">
       <nav className="dashboard-mobile-destinations" aria-label="Study tools">
-        {mobileDestinations
+        {destinations
           .filter((item) => !["/app", "/app/chat"].includes(item.href))
           .map(({ href, label, icon: Icon }) => {
             return (
@@ -337,13 +265,10 @@ export function StudyDashboard(): React.ReactElement {
           <h2 id="recently-visited-title">
             <Clock3 size={19} aria-hidden="true" />
             <span className="dashboard-desktop-label">
-              {data.recentSource === "library" && !sampleRecent
-                ? "From your library"
-                : "Recently opened documents"}
+              {data.recentSource === "library" ? "From your library" : "Recently opened documents"}
             </span>
             <span className="dashboard-mobile-label">Recents</span>
           </h2>
-          {sampleRecent && <span className="dashboard-sample-badge">Sample</span>}
           <Link href="/app/library">
             See all
             <ChevronRight size={17} aria-hidden="true" />
@@ -367,26 +292,23 @@ export function StudyDashboard(): React.ReactElement {
               Try again
             </button>
           </div>
-        ) : recentCards.length ? (
+        ) : data.recent.length ? (
           <div className="dashboard-recent-grid">
-            {recentCards.map((item) => (
+            {data.recent.map((item) => (
               <DocumentCard
                 key={item.documents.id}
-                documentId={sampleRecent ? undefined : item.documents.id}
+                documentId={item.documents.id}
                 revision={item.documents.updated_at}
                 title={item.documents.title}
                 date={item.updated_at}
                 detail={
                   <>
                     Library <span aria-hidden="true">·</span>{" "}
-                    {data.recentSource === "library" && !sampleRecent ? "Added " : ""}
+                    {data.recentSource === "library" ? "Added " : ""}
                     {recentAge(item.updated_at)}
                   </>
                 }
-                onClick={() => {
-                  if (sampleRecent) setPreview(item.documents.title);
-                  else router.push(`/app/library/${item.documents.id}/read`);
-                }}
+                onClick={() => router.push(`/app/library/${item.documents.id}/read`)}
               />
             ))}
           </div>
@@ -404,30 +326,6 @@ export function StudyDashboard(): React.ReactElement {
           </div>
         )}
       </section>
-      {env.NEXT_PUBLIC_DEMO_MODE === "true" && (
-        <section aria-labelledby="learn-title" className="dashboard-learn-section">
-          <div className="dashboard-section-heading">
-            <h2 id="learn-title">
-              <BookOpen size={20} aria-hidden="true" />
-              Learn preview
-            </h2>
-            <Link href="/app/learn">
-              See all
-              <ChevronRight size={17} aria-hidden="true" />
-            </Link>
-          </div>
-          <div className="learn-cards-container is-grid-view">
-            {learnArticles.slice(0, 4).map((article) => (
-              <LearnCard
-                key={article.slug}
-                article={article}
-                isBookmarked={bookmarkedSlugs.has(article.slug)}
-                onBookmarkToggle={toggleBookmark}
-              />
-            ))}
-          </div>
-        </section>
-      )}
       <section aria-labelledby="upcoming-events-title">
         <div className="dashboard-section-heading">
           <h2 id="upcoming-events-title">
@@ -435,7 +333,6 @@ export function StudyDashboard(): React.ReactElement {
             <span className="dashboard-desktop-label">Activities</span>
             <span className="dashboard-mobile-label">Activity</span>
           </h2>
-          {sampleEvents && <span className="dashboard-sample-badge">Sample</span>}
           <Link
             className="dashboard-mobile-view-all"
             href={`?modal=planner&tab=${activityTab === "tasks" ? "tasks" : "timetable"}`}
@@ -504,9 +401,9 @@ export function StudyDashboard(): React.ReactElement {
                 onRetry={data.reload}
               />
             ) : activityTab === "tasks" ? (
-              displayedTasks.length ? (
+              activeTasksList.length ? (
                 <DashboardTasksList
-                  tasks={displayedTasks}
+                  tasks={activeTasksList}
                   today={today}
                   onComplete={completeFromActivity}
                   onSelect={(taskId, target) => openPlannerModal("tasks", target, taskId)}
@@ -563,9 +460,9 @@ export function StudyDashboard(): React.ReactElement {
           {data.loading || data.eventsError ? (
             <ScheduleState loading={data.loading} error={data.eventsError} onRetry={data.reload} />
           ) : activityTab === "tasks" ? (
-            displayedTasks.length ? (
+            activeTasksList.length ? (
               <DashboardTasksList
-                tasks={displayedTasks}
+                tasks={activeTasksList}
                 today={today}
                 onComplete={completeFromActivity}
                 onSelect={(taskId, target) => openPlannerModal("tasks", target, taskId)}
@@ -581,23 +478,12 @@ export function StudyDashboard(): React.ReactElement {
               events={events}
               tab="timetable"
               today={today}
-              sample={sampleEvents}
               onCompleteTask={completeFromActivity}
               onSelectTask={(taskId) => openPlannerModal("tasks", undefined, taskId)}
             />
           )}
         </div>
       </section>
-      <SamplePreview title={preview} onClose={() => setPreview(null)}>
-        <div className="dashboard-preview-art">
-          <StudyArt kind="document" variant="banner" />
-        </div>
-        <p>
-          This sample shows how your study content will look. It is not part of your library and has
-          not been saved to your account.
-        </p>
-        <Link href="/app/library">Explore your library</Link>
-      </SamplePreview>
     </div>
   );
 }

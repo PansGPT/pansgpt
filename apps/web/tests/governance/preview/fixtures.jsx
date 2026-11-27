@@ -4,7 +4,12 @@ const subscribe = (notify) => {
   return () => window.removeEventListener("popstate", notify);
 };
 function navigate(url) {
-  history.pushState(null, "", url);
+  const target = new URL(url, location.href);
+  const role = new URLSearchParams(location.search).get("role");
+  if (role && /^\/(?:admin|super-admin|lecturer)(?:\/|$)/.test(target.pathname)) {
+    target.searchParams.set("role", role);
+  }
+  history.pushState(null, "", target);
   window.dispatchEvent(new PopStateEvent("popstate"));
 }
 const router = { push: navigate, replace: navigate };

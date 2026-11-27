@@ -2,17 +2,14 @@
 import { useId, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { MessageCircle, MoreHorizontal, Search, SquarePen } from "lucide-react";
-import { destinations, mobileDestinations, isCurrentDestination } from "./navigation";
+import { MoreHorizontal, Search, SquarePen } from "lucide-react";
+import { destinations, isCurrentDestination } from "./navigation";
 import { useDashboard, useRecentChats } from "./dashboard-data";
-import { sampleDocuments } from "./sample-data";
-import { SamplePreview } from "./sample-preview";
-import { ArchivedChats, ChatSessionMenu } from "@/components/chat/session-menu";
+import { ArchivedChats } from "@/components/chat/session-menu";
 import { useChatDraft } from "./chat-draft";
 import type { ChatSessionSummary } from "@/lib/chat-sessions";
 import { chatSessionUrl, newChatUrl } from "@/lib/chat-navigation";
 import { ConversationHistoryRow } from "./conversation-history-row";
-import { env } from "@/env";
 
 export function SidebarLinks({
   close,
@@ -30,12 +27,10 @@ export function SidebarLinks({
   const { chats, loading, error } = useRecentChats();
   const { reload } = useDashboard();
   const [expanded, setExpanded] = useState(false);
-  const [sample, setSample] = useState<string | null>(null);
   const [pressed, setPressed] = useState<{ href: string; pathname: string } | null>(null);
   function press(href: string): void {
     if (mobile) setPressed({ href, pathname });
   }
-  const examples = env.NEXT_PUBLIC_DEMO_MODE === "true" && !loading && !error && !chats.length;
   const pinned = chats.filter((chat) => chat.is_pinned);
   const recent = chats.filter((chat) => !chat.is_pinned);
   const chatRow = (chat: ChatSessionSummary) => (
@@ -50,15 +45,10 @@ export function SidebarLinks({
       }}
     />
   );
-  const exampleChats = [
-    ...sampleDocuments.map((item) => item.title),
-    "Revision checklist",
-    "Study plan for the week",
-  ];
   return (
     <div className="reference-sidebar">
       <div className="shell-links">
-        {(mobile ? mobileDestinations : destinations)
+        {destinations
           .filter((item) => !["/app/chat", "/app/notes", "/app/focus"].includes(item.href))
           .map(({ href, label, icon: Icon }) => {
             const target = href;
@@ -117,9 +107,7 @@ export function SidebarLinks({
       </div>
       <section className="shell-sidebar-group shell-chat-history" aria-labelledby={recentTitle}>
         <div className="shell-recent-heading">
-          <h2 id={recentTitle}>
-            Recent chats {examples && <span className="dashboard-sample-badge">Sample</span>}
-          </h2>
+          <h2 id={recentTitle}>Recent chats</h2>
           <ArchivedChats onNavigate={close} />
           <button
             aria-label="Quick search"
@@ -147,25 +135,12 @@ export function SidebarLinks({
                 Try again
               </button>
             </>
-          ) : examples ? (
-            exampleChats.slice(0, expanded ? exampleChats.length : 6).map((title, index) => (
-              <div className="shell-chat-row" key={title}>
-                <button className="shell-sample-chat" onClick={() => setSample(title)}>
-                  <MessageCircle size={16} aria-hidden="true" />
-                  <span>{title}</span>
-                </button>
-                <ChatSessionMenu
-                  chat={{ id: `sample-${index}`, title, is_pinned: false, archived_at: null }}
-                  disabled
-                />
-              </div>
-            ))
           ) : chats.length ? (
             recent.slice(0, expanded ? 30 : 6).map(chatRow)
           ) : (
             <p className="shell-sidebar-hint">No chats yet.</p>
           )}
-          {!loading && !error && (examples ? exampleChats.length : recent.length) > 6 && (
+          {!loading && !error && recent.length > 6 && (
             <button
               className="shell-history-more"
               onClick={() => {
@@ -178,27 +153,6 @@ export function SidebarLinks({
           )}
         </div>
       </section>
-      <SamplePreview title={sample} onClose={() => setSample(null)}>
-        <p className="sample-chat-bubble">
-          Help me organise my revision for {sample?.toLowerCase()}.
-        </p>
-        <p className="sample-chat-bubble" data-role="assistant">
-          We can start with your course notes, then make a short revision checklist.
-        </p>
-        <p>
-          This is an example conversation. Your own chats will appear here when you start studying
-          with PansGPT.
-        </p>
-        <Link
-          href="/app/chat"
-          onClick={() => {
-            setSample(null);
-            close();
-          }}
-        >
-          Start a new chat
-        </Link>
-      </SamplePreview>
     </div>
   );
 }
