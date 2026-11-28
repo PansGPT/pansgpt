@@ -17,7 +17,9 @@ from app.core.diagnostics import error_fields
 from app.engines.converter import convert_office_to_pdf  # [OFFICE PDF FIX]
 from app.engines.ingestion import document_ingestion_engine
 from app.engines.job_outbox import finish_job, record_job
-from app.engines.storage import build_converted_storage_key, storage_engine  # [OFFICE PDF FIX]
+from app.engines.storage import storage_engine
+from app.engines.storage_keys import converted_key
+from app.engines.storage_retention import schedule_uncommitted_object_cleanup
 
 logger = structlog.get_logger(__name__)
 
@@ -219,6 +221,9 @@ async def ingest_document_job(  # [OFFICE PDF FIX]
     heartbeat_task = asyncio.create_task(_heartbeat_loop(document_id, worker_id, interval=30))
 
     try:
+        doc_meta = await _get_document_meta(document_id)
+        if doc_meta and doc_meta.get("storage_key"):
+            storage_key = doc_meta["storage_key"]
         stored_size = await storage_engine.get_object_size(storage_key)  # [LEFTOVER FIX]
         if stored_size is None:  # [LEFTOVER FIX]
             raise StoredUploadError("Original upload was not found in storage.")  # [LEFTOVER FIX]
@@ -230,10 +235,8 @@ async def ingest_document_job(  # [OFFICE PDF FIX]
         ext = (
             storage_key.rsplit(".", 1)[-1].lower() if "." in storage_key else ""
         )  # [OFFICE PDF FIX]
-        doc_meta = await _get_document_meta(document_id)  # [OFFICE PDF FIX]
         mime_type = doc_meta.get("mime_type") if doc_meta else ""  # [OFFICE PDF FIX]
         university_id = doc_meta.get("university_id") if doc_meta else None  # [OFFICE PDF FIX]
-        course_code = doc_meta.get("course_code") if doc_meta else None  # [OFFICE PDF FIX]
         db_converted_key = doc_meta.get("converted_key") if doc_meta else None  # [OFFICE PDF FIX]
 
         office_extensions = ("doc", "docx", "ppt", "pptx")  # [OFFICE PDF FIX]
@@ -280,19 +283,12 @@ async def ingest_document_job(  # [OFFICE PDF FIX]
                 real_page_count = doc.page_count  # [OFFICE PDF FIX]
                 doc.close()  # [OFFICE PDF FIX]
 
-                if not db_converted_key and (not university_id or not course_code):  # [VISION FIX]
-                    raise ValueError(  # [VISION FIX]
-                        f"Cannot convert Office document '{document_id}': "  # [VISION FIX]
-                        "missing university_id or course_code in database metadata."  # [VISION FIX]
-                    )  # [VISION FIX]
-                target_converted_key = (
-                    db_converted_key
-                    or build_converted_storage_key(  # [VISION FIX]
-                        document_id,  # [VISION FIX]
-                        university_id=str(university_id) if university_id else None,  # [VISION FIX]
-                        course_code=course_code,  # [VISION FIX]
+                if not university_id:
+                    raise ValueError(
+                        "Office conversion requires the document's stored university ID."
                     )
-                )  # [VISION FIX]
+                target_converted_key = converted_key(university_id, document_id)
+                await schedule_uncommitted_object_cleanup(target_converted_key)
                 await storage_engine.upload_bytes(  # [OFFICE PDF FIX]
                     target_converted_key,  # [OFFICE PDF FIX]
                     pdf_bytes,  # [OFFICE PDF FIX]

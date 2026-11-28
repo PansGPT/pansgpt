@@ -12,7 +12,8 @@ from docx import Document
 from fastapi import HTTPException  # [CHAT FIX 2]
 from pydantic import ValidationError
 
-from app.engines.storage import build_artifact_storage_key, r2_storage
+from app.engines.storage import r2_storage
+from app.engines.storage_keys import new_artifact_key
 from app.engines.storage_retention import schedule_uncommitted_object_cleanup
 from app.models.chat import ArtifactReadyPayload
 from app.models.presentation import PresentationContentSlide, PresentationSource
@@ -286,7 +287,7 @@ class SkillExecutionEngine:
         doc.save(bio)
         data = bio.getvalue()
 
-        storage_key = build_artifact_storage_key(
+        storage_key = new_artifact_key(
             format_type="docs",
             file_extension="docx",
             university_id=university_id,
@@ -339,7 +340,7 @@ class SkillExecutionEngine:
         data = pdf_doc.write()
         pdf_doc.close()
 
-        storage_key = build_artifact_storage_key(
+        storage_key = new_artifact_key(
             format_type="pdf",
             file_extension="pdf",
             university_id=university_id,
@@ -385,7 +386,7 @@ class SkillExecutionEngine:
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
 
-        storage_key = build_artifact_storage_key(
+        storage_key = new_artifact_key(
             format_type="pptx",
             file_extension="pptx",
             university_id=university_id,
@@ -417,7 +418,7 @@ class SkillExecutionEngine:
         """Generates a Markdown file note."""
         full_text = f"# {title}\n\n{markdown_content}\n"
         data = full_text.encode("utf-8")
-        storage_key = build_artifact_storage_key(
+        storage_key = new_artifact_key(
             format_type="md",
             file_extension="md",
             university_id=university_id,

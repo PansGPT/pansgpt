@@ -63,6 +63,7 @@ class MockDBConnection:  # [IMAGES PHASE]
         self.doc_row = doc_row or {  # [IMAGES PHASE]
             "id": uuid.uuid4(),  # [IMAGES PHASE]
             "converted_key": None,  # [IMAGES PHASE]
+            "storage_key": "mock.pdf",
             "embedding_status": "completed",  # [IMAGES PHASE]
         }  # [IMAGES PHASE]
         self.execute_calls = []  # [IMAGES PHASE]

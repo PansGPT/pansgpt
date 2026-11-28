@@ -178,8 +178,7 @@ async def run_checks() -> dict[str, object]:
     from workers.settings import PictureWorkerSettings, WorkerSettings, get_redis_settings
 
     before = await snapshot()
-    async with storage_engine.get_client() as client:
-        await client.head_bucket(Bucket=settings.r2_bucket_name)
+    await storage_engine.check_buckets()
     redis = await create_pool(get_redis_settings())
     try:
         await verify_queue(redis, WorkerSettings, "main")

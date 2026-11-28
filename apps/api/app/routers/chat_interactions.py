@@ -27,6 +27,7 @@ from app.engines.chat_images import image_bytes, image_pixels, owned_attachment_
 from app.engines.chat_interactions import active_path, identifier, select_path
 from app.engines.reader_snips import document_snip, require_attachment_source
 from app.engines.storage import storage_engine
+from app.engines.storage_keys import attachment_key
 from app.engines.storage_retention import schedule_uncommitted_object_cleanup
 from app.models.chat import ChatAttachmentResponse, ChatBranchRequest, ChatFeedbackRequest
 from app.models.reader import ReaderSnipOrigin, ReaderSnipRequest
@@ -193,7 +194,7 @@ async def save_attachment(
 ) -> ChatAttachmentResponse:
     await require_owned_session(session_id, user)
     attachment_id = str(uuid7())
-    key = f"chat/{user.university_id}/{user.id}/{identifier(session_id)}/{attachment_id}"
+    key = attachment_key(require_university(user), user.id, session_id, attachment_id, content_type)
     try:
         await schedule_uncommitted_object_cleanup(key)
         async with get_db_connection() as conn:

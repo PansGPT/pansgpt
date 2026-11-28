@@ -90,6 +90,7 @@ async def main() -> None:
             await conn.execute((MIGRATIONS/'20261113120000_administrative_governance.sql').read_text(encoding='utf-8'))
             await conn.execute((MIGRATIONS/'20261127120000_scope_live_timetable_uniqueness.sql').read_text(encoding='utf-8'))
             await conn.execute((MIGRATIONS/'20261128120000_storage_ownership_and_upload_integrity.sql').read_text(encoding='utf-8'))
+            await conn.execute((MIGRATIONS/'20261128180000_canonical_r2_storage.sql').read_text(encoding='utf-8'))
         print('Prepared isolated governance schema from canonical table DDL and governance migration.')
     finally:
         await conn.close()

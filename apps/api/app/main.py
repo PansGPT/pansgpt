@@ -287,8 +287,7 @@ async def _readiness_payload() -> ReadinessPayload:
             return
         try:
             async with asyncio.timeout(4):
-                async with storage_engine.get_client() as client:
-                    await client.head_bucket(Bucket=settings.r2_bucket_name)
+                await storage_engine.check_buckets()
             engines["storage"] = "ok"
         except Exception:
             pass

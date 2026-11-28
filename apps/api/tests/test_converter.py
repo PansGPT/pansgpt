@@ -117,6 +117,7 @@ async def test_worker_converts_office_doc_and_ingests_converted_key(
 ):  # [OFFICE PDF FIX]
     """(d) The worker converts an Office document, stores converted_key, and ingests the converted key."""  # [OFFICE PDF FIX]
     doc_id = "0851a9c3-a5d9-4969-870d-08849802f93c"  # [OFFICE PDF FIX]
+    campus = "01a07664-7a69-7ce0-ad6a-b219462cbde3"
     orig_key = "universities/uni1/courses/pcl/original/lecture.docx"  # [OFFICE PDF FIX]
     converted_pdf_bytes = _create_minimal_pdf_bytes(page_count=3)  # [OFFICE PDF FIX]
 
@@ -136,7 +137,7 @@ async def test_worker_converts_office_doc_and_ingests_converted_key(
         "storage_key": orig_key,  # [OFFICE PDF FIX]
         "mime_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",  # [OFFICE PDF FIX]
         "converted_key": None,  # [OFFICE PDF FIX]
-        "university_id": "uni1",  # [OFFICE PDF FIX]
+        "university_id": campus,  # [OFFICE PDF FIX]
         "course_code": "pcl",  # [OFFICE PDF FIX]
         "page_count": None,  # [OFFICE PDF FIX]
     }  # [OFFICE PDF FIX]
@@ -144,6 +145,8 @@ async def test_worker_converts_office_doc_and_ingests_converted_key(
         "workers.tasks._get_document_meta", unittest.mock.AsyncMock(return_value=mock_meta)
     )  # [OFFICE PDF FIX]
 
+    reserve = unittest.mock.AsyncMock()
+    monkeypatch.setattr("workers.tasks.schedule_uncommitted_object_cleanup", reserve)
     updated_converted_info = []  # [OFFICE PDF FIX]
 
     async def mock_update_converted(doc_id_arg, key_arg, page_count=None):  # [OFFICE PDF FIX]
@@ -185,10 +188,9 @@ async def test_worker_converts_office_doc_and_ingests_converted_key(
     success = await ingest_document_job({}, doc_id, orig_key)  # [OFFICE PDF FIX]
     assert success is True  # [OFFICE PDF FIX]
 
-    expected_converted_key = (
-        f"universities/uni1/courses/pcl/converted/{doc_id}.pdf"  # [OFFICE PDF FIX]
-    )
+    expected_converted_key = f"{campus}/shared/documents/{doc_id}/converted.pdf"  # [OFFICE PDF FIX]
     assert len(uploaded_files) == 1  # [OFFICE PDF FIX]
+    reserve.assert_awaited_once_with(expected_converted_key)
     assert uploaded_files[0][0] == expected_converted_key  # [OFFICE PDF FIX]
     assert uploaded_files[0][1] == converted_pdf_bytes  # [OFFICE PDF FIX]
 

@@ -67,7 +67,7 @@ def download_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[DownloadState]: 
         if university is not None and row["university_id"] != university:
             return None
         role = json.loads(viewer)
-        return uuid.uuid4() if row["status"] == "active" or role["reviewer"] else None
+        return key if row["status"] == "active" or role["reviewer"] else None
 
     connection.fetchval = AsyncMock(side_effect=fetchval)
 

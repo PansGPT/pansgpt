@@ -115,6 +115,9 @@ class Settings(BaseSettings):
     CLOUDFLARE_R2_ENDPOINT: str | None = None
     CLOUDFLARE_R2_BUCKET_STAGING: str = "pansgpt-library-staging"
     CLOUDFLARE_R2_BUCKET_PRODUCTION: str = "pansgpt-library-production"
+    CLOUDFLARE_R2_CANONICAL_BUCKET: Literal["pansgpt-staging", "pansgpt-production"] | None = None
+    CLOUDFLARE_R2_CANONICAL_ACCESS_KEY_ID: str | None = None
+    CLOUDFLARE_R2_CANONICAL_SECRET_ACCESS_KEY: str | None = None
     R2_PUBLIC_DOMAIN: str | None = None
 
     # Backward compatibility aliases
@@ -131,6 +134,24 @@ class Settings(BaseSettings):
         if self.ENVIRONMENT == "production":
             return self.CLOUDFLARE_R2_BUCKET_PRODUCTION
         return self.CLOUDFLARE_R2_BUCKET_STAGING
+
+    @property
+    def r2_canonical_bucket(self) -> str | None:
+        bucket = self.CLOUDFLARE_R2_CANONICAL_BUCKET
+        if bucket is not None:
+            expected = (
+                "pansgpt-production" if self.ENVIRONMENT == "production" else "pansgpt-staging"
+            )
+            if bucket != expected or self.ENVIRONMENT not in {"production", "staging"}:
+                raise ValueError("Canonical R2 bucket must match the configured environment.")
+            if not (
+                self.CLOUDFLARE_R2_CANONICAL_ACCESS_KEY_ID
+                and self.CLOUDFLARE_R2_CANONICAL_SECRET_ACCESS_KEY
+            ):
+                raise ValueError("A separate canonical R2 credential is required.")
+            if self.CLOUDFLARE_R2_CANONICAL_ACCESS_KEY_ID == self.r2_access_key:
+                raise ValueError("Canonical storage requires a bucket-scoped credential.")
+        return bucket
 
     @property
     def r2_access_key(self) -> str | None:
@@ -340,6 +361,8 @@ class Settings(BaseSettings):
     def validate_environment_requirements(self) -> "Settings":
         """Fail-fast validation enforcing mandatory secrets on staging and production."""
         self.validate_local_dev_mode()  # [PRELAUNCH FIX]
+        if self.r2_canonical_bucket == self.r2_bucket_name:
+            raise ValueError("Canonical R2 storage requires a distinct bucket.")
         if self.ENVIRONMENT in ("staging", "production"):
             missing = []
             for field_name in (

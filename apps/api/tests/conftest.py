@@ -404,7 +404,11 @@ def saved_artifact_reference(monkeypatch: pytest.MonkeyPatch):
     @asynccontextmanager
     async def database():
         conn = MagicMock()
-        conn.fetch = AsyncMock(side_effect=lambda sql, owner, key: references.get((owner, key), []))
+        conn.fetch = AsyncMock(
+            side_effect=lambda sql, owner, key: [
+                {"resolved_key": key, **row} for row in references.get((owner, key), [])
+            ]
+        )
         conn.fetchval = AsyncMock(return_value=0)
         yield conn
 

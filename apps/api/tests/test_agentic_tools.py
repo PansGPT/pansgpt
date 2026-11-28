@@ -78,7 +78,7 @@ async def test_skill_create_doc_generates_valid_docx():
     assert payload.skill_name == "create_doc"
     assert payload.file_extension == "docx"
     assert payload.storage_key.startswith(
-        "artifacts/01a07664-7a69-7ce0-ad6a-b219462cbde3/018f3a10-0001-7000-8000-000000000001/docs/"  # [CHAT FIX]
+        "01a07664-7a69-7ce0-ad6a-b219462cbde3/private/018f3a10-0001-7000-8000-000000000001/artifacts/"  # [CHAT FIX]
     )
     assert payload.storage_key.endswith(".docx")
     assert payload.download_url is not None
@@ -96,7 +96,7 @@ async def test_skill_create_pdf_generates_valid_pdf():
     assert payload.skill_name == "create_pdf"
     assert payload.file_extension == "pdf"
     assert payload.storage_key.startswith(
-        "artifacts/01a07664-7a69-7ce0-ad6a-b219462cbde3/018f3a10-0001-7000-8000-000000000001/pdf/"  # [CHAT FIX]
+        "01a07664-7a69-7ce0-ad6a-b219462cbde3/private/018f3a10-0001-7000-8000-000000000001/artifacts/"  # [CHAT FIX]
     )
     assert payload.storage_key.endswith(".pdf")
     assert payload.download_url is not None
@@ -120,7 +120,7 @@ async def test_skill_create_pptx_generates_valid_presentation():
     assert payload.skill_name == "create_pptx"
     assert payload.file_extension == "pptx"
     assert payload.storage_key.startswith(
-        "artifacts/01a07664-7a69-7ce0-ad6a-b219462cbde3/018f3a10-0001-7000-8000-000000000001/pptx/"  # [CHAT FIX]
+        "01a07664-7a69-7ce0-ad6a-b219462cbde3/private/018f3a10-0001-7000-8000-000000000001/artifacts/"  # [CHAT FIX]
     )
     assert payload.storage_key.endswith(".pptx")
     assert payload.download_url is not None
@@ -144,7 +144,7 @@ async def test_skill_default_fallback_university_artifacts():
     assert payload.skill_name == "create_md"
     assert payload.file_extension == "md"
     assert payload.storage_key.startswith(  # [CHAT FIX]
-        f"artifacts/{DEFAULT_UNIVERSITY_ID}/018f3a10-0001-7000-8000-000000000001/md/"  # [CHAT FIX]
+        f"{DEFAULT_UNIVERSITY_ID}/private/018f3a10-0001-7000-8000-000000000001/artifacts/"  # [CHAT FIX]
     )  # [CHAT FIX]
     assert payload.storage_key.endswith(".md")
     assert payload.download_url is not None

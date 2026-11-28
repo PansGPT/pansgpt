@@ -33,10 +33,8 @@ from app.engines.arq_producer import dispatch_ingestion_job, enqueue_ingestion_j
 from app.engines.artifact_access import require_saved_artifact
 from app.engines.job_outbox import record_job
 from app.engines.presentations import presentation_preview
-from app.engines.storage import (
-    build_document_storage_key,
-    storage_engine,
-)
+from app.engines.storage import storage_engine
+from app.engines.storage_keys import document_key
 from app.engines.thumbnail import document_thumbnail
 from app.models.library import (
     ConfirmUploadResponse,
@@ -135,12 +133,7 @@ async def initialize_document_upload(
             detail=f"File exceeds the {settings.MAX_UPLOAD_MB} MB upload limit.",  # [PRELAUNCH FIX]
         )  # [PRELAUNCH FIX]
 
-    storage_key = build_document_storage_key(
-        university_id=university_id,
-        course_code=payload.course_code,
-        document_id=doc_id,
-        file_extension=ext,
-    )
+    storage_key = document_key(university_id, doc_id, ext)
 
     if not settings.DATABASE_URL:  # [PRELAUNCH FIX]
         raise HTTPException(  # [PRELAUNCH FIX]
@@ -356,7 +349,7 @@ async def download_document_or_artifact(
     ),
     auth_user: UserContext = Depends(get_current_user),  # [CHAT FIX]
 ) -> Response:
-    await require_saved_artifact(key, auth_user)
+    key = await require_saved_artifact(key, auth_user)
     return await _download_storage_file(key, filename)
 
 
@@ -366,10 +359,9 @@ async def preview_presentation(
     key: str = Query(min_length=1, max_length=500),
     auth_user: UserContext = Depends(get_current_user),
 ) -> PresentationPreviewResponse:
-    parts = key.split("/")
-    if len(parts) != 5 or parts[3] != "pptx" or not key.endswith(".pptx"):
+    if not key.endswith(".pptx"):
         raise HTTPException(404, "Presentation not found.")
-    await require_saved_artifact(key, auth_user)
+    key = await require_saved_artifact(key, auth_user)
     try:
         preview = await presentation_preview(key)
     except ClientError as exc:
@@ -454,15 +446,17 @@ async def download_library_document(  # [TENANT FIX 2]
         if conn is None:
             raise HTTPException(503, "Document access is temporarily unavailable.")
         found = await conn.fetchval(
-            f"SELECT id FROM public.documents WHERE {document_scope_sql('coalesce($1, university_id)')} "
-            "AND (storage_key=$3 OR converted_key=$3)",
+            "WITH requested AS (SELECT coalesce((SELECT destination_key FROM public.r2_storage_moves "
+            "WHERE source_key=$3 AND state='applied'),$3) AS key) "
+            f"SELECT requested.key FROM public.documents CROSS JOIN requested WHERE {document_scope_sql('coalesce($1, university_id)')} "
+            "AND (storage_key=requested.key OR converted_key=requested.key)",
             university,
             document_viewer(current_user),
             key,
         )
     if found is None:
         raise HTTPException(404, "File not found.")
-    return await _download_storage_file(key, filename)
+    return await _download_storage_file(found, filename)
 
 
 # ------------------------------------------------------------------------------

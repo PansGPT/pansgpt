@@ -18,6 +18,7 @@ from app.core.config import settings
 from app.core.dependencies import UserContext
 from app.engines import artifact_access, job_outbox, storage_retention
 from app.engines.reader_snips import require_attachment_source
+from app.engines.storage_keys import artifact_key, attachment_key, document_key
 from app.main import app
 from app.routers import library
 from workers import maintenance
@@ -232,7 +233,7 @@ async def test_account_erasure_uses_exact_keys_and_cleanup_respects_references(
     owner = await account(database, second, "lecturer")
     institutional = await document(database, second, owner)
     historical = r2_key(first, owner)
-    current = r2_key(second, owner)
+    current = artifact_key(second, owner.id, uuid4(), "pdf")
     removed = await chat(database, owner, historical)
     await chat(database, owner, historical)
     new_session = await chat(database, owner, current)
@@ -357,3 +358,98 @@ async def test_concurrent_confirmations_record_one_job_and_deliver_to_real_redis
         assert await redis.exists(f"arq:job:{job}") == 1
         assert await redis.zscore("arq:queue", job) is not None
     assert await database.fetchval("SELECT public.claim_document_ingestion($1,$2)", uid, uuid4())
+
+
+async def test_storage_rebind_is_atomic_and_preserves_saved_links_and_shared_refs(
+    database, monkeypatch
+):
+    monkeypatch.setattr(artifact_access, "get_db_connection", database.acquire)
+    campus = await university(database)
+    owner = await account(database, campus, "student")
+    peer = await account(database, campus, "student")
+    doc = await document(database, campus, owner)
+    original = f"synthetic/{doc}.pdf"
+    canonical_doc = document_key(campus, doc, "pdf")
+    item = uuid4()
+    legacy_artifact = f"artifacts/{campus}/{owner.id}/pdf/{item}.pdf"
+    canonical_artifact = artifact_key(campus, owner.id, item, "pdf")
+    first = await chat(database, owner, legacy_artifact, doc)
+    await chat(database, owner, legacy_artifact, doc)
+    attachment = uuid4()
+    old_attachment = f"chat/{campus}/{owner.id}/{first}/{attachment}"
+    new_attachment = attachment_key(campus, owner.id, first, attachment, "image/png")
+    await database.execute(
+        "INSERT INTO public.chat_attachments(id,session_id,user_id,object_key,filename,content_type,byte_size,extracted_text) "
+        "VALUES($1,$2,$3,$4,'drawing.png','image/png',32,'')",
+        attachment,
+        first,
+        owner.id,
+        old_attachment,
+    )
+    for old, new, kind, record, user_id, session_id in (
+        (original, canonical_doc, "original", doc, None, None),
+        (legacy_artifact, canonical_artifact, "artifact", item, owner.id, None),
+        (old_attachment, new_attachment, "attachment", attachment, owner.id, first),
+    ):
+        await database.execute(
+            """INSERT INTO public.r2_storage_moves
+                (source_bucket,destination_bucket,source_key,destination_key,kind,
+                 university_id,record_id,owner_id,session_id,byte_size,sha256,
+                 source_etag,destination_etag,state,verified_at)
+                VALUES('pansgpt-library-staging','pansgpt-staging',$1,$2,$3,$4,$5,$6,$7,32,
+                       repeat('a',64),'source','destination','verified',now())""",
+            old,
+            new,
+            kind,
+            campus,
+            record,
+            user_id,
+            session_id,
+        )
+    # Prior cases can leave isolated synthetic outbox rows for their own assertions.
+    await database.execute(
+        "UPDATE public.background_jobs SET status='completed' WHERE status='delivered'"
+    )
+    await database.execute(
+        "UPDATE public.documents SET ingestion_lock_id=NULL WHERE embedding_status='processing'"
+    )
+    await database.execute(
+        "INSERT INTO public.storage_cleanup_jobs(object_key) VALUES($1)", original
+    )
+    with pytest.raises(asyncpg.PostgresError, match="conflicts"):
+        await database.fetchval("SELECT public.rebind_r2_storage_moves()")
+    assert await artifact_access.require_saved_artifact(legacy_artifact, owner) == legacy_artifact
+    await database.execute("DELETE FROM public.storage_cleanup_jobs WHERE object_key=$1", original)
+    assert await database.fetchval("SELECT public.rebind_r2_storage_moves()") == 3
+    assert await database.fetchval("SELECT public.rebind_r2_storage_moves()") == 0
+    assert (
+        await database.fetchval("SELECT storage_key FROM public.documents WHERE id=$1", doc)
+        == canonical_doc
+    )
+    await database.execute("UPDATE public.documents SET course_code='PCL 499' WHERE id=$1", doc)
+    assert (
+        await database.fetchval("SELECT storage_key FROM public.documents WHERE id=$1", doc)
+        == canonical_doc
+    )
+    assert (
+        await database.fetchval(
+            "SELECT object_key FROM public.chat_attachments WHERE id=$1", attachment
+        )
+        == new_attachment
+    )
+    assert (
+        await artifact_access.require_saved_artifact(legacy_artifact, owner) == canonical_artifact
+    )
+    with pytest.raises(HTTPException, match="File not found"):
+        await artifact_access.require_saved_artifact(legacy_artifact, peer)
+    assert (
+        await database.fetchval(
+            "SELECT count(*) FROM public.chat_messages WHERE tool_calls->'artifacts' @> "
+            "jsonb_build_array(jsonb_build_object('storage_key',$1::text))",
+            canonical_artifact,
+        )
+        == 2
+    )
+    assert await database.fetchval("SELECT public.rebind_r2_storage_moves(true)") == 3
+    assert await database.fetchval("SELECT public.rebind_r2_storage_moves(true)") == 0
+    assert await artifact_access.require_saved_artifact(legacy_artifact, owner) == legacy_artifact

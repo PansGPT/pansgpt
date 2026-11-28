@@ -114,7 +114,7 @@ async def test_bound_chat_accepts_real_supporting_uploads_with_private_storage(
     assert values[2] == session and values[3] == tenant_state.user.id
     assert "Synthetic" in values[8]
     assert upload.call_args.args[0].startswith(
-        f"chat/{tenant_state.user.university_id}/{tenant_state.user.id}/{session}/"
+        f"{tenant_state.user.university_id}/private/{tenant_state.user.id}/chat/{session}/"
     )
     assert "extracted_text" not in response.json() and "object_key" not in response.json()
 

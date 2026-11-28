@@ -47,13 +47,16 @@ async def cleanup_storage(ctx: dict[str, Any]) -> None:
                 if conn is None:
                     continue
                 referenced = await conn.fetchval(
-                    "SELECT public.storage_object_referenced($1)", row["object_key"]
+                    """SELECT public.storage_object_referenced($1) OR EXISTS(
+                      SELECT 1 FROM public.r2_storage_moves WHERE source_key=$1 AND state='applied')""",
+                    row["object_key"],
                 )
                 if referenced:
                     await conn.execute(
                         """DELETE FROM public.storage_cleanup_jobs
                         WHERE id=$1 AND next_attempt_at=$2
-                          AND public.storage_object_referenced(object_key)""",
+                          AND (public.storage_object_referenced(object_key) OR EXISTS(
+                            SELECT 1 FROM public.r2_storage_moves WHERE source_key=object_key AND state='applied'))""",
                         *job,
                     )
                     continue

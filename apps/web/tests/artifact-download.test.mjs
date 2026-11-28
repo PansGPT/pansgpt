@@ -40,6 +40,13 @@ test("untrusted URLs and traversal cannot receive authenticated downloads", () =
   ])
     assert.throws(() => artifactDownload(artifact, base));
 });
+test("canonical artifact keys use the authenticated route and require a dot before extension", () => {
+  const canonical =
+    "018f3a10-0001-7000-8000-000000000001/private/018f3a10-0001-7000-8000-000000000002/artifacts/018f3a10-0001-7000-8000-000000000003.pptx";
+  const result = artifactDownload({ storage_key: canonical, title: "Saved slides" }, base);
+  assert.equal(new URL(result.url).searchParams.get("key"), canonical);
+  assert.throws(() => artifactDownload({ storage_key: canonical.replace(".pptx", "xpptx") }, base));
+});
 test("download failures explain missing files, expired authentication and retry", () => {
   assert.match(artifactDownloadError(404), /generate it again/);
   assert.match(artifactDownloadError(401), /sign in again/);

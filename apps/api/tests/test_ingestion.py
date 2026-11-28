@@ -17,12 +17,8 @@ from app.engines.chunker import semantic_chunker
 from app.engines.embedder import EmbeddingError, gemini_embedder  # [DIM 1536]
 from app.engines.extractor import document_extractor
 from app.engines.ingestion import document_ingestion_engine
-from app.engines.storage import (
-    DEFAULT_UNIVERSITY_ID,
-    build_artifact_storage_key,
-    build_converted_storage_key,
-    build_document_storage_key,
-)
+from app.engines.storage import DEFAULT_UNIVERSITY_ID
+from app.engines.storage_keys import converted_key, document_key, new_artifact_key
 from tests.conftest import TenantTestState  # [TENANT FIX]
 from workers.tasks import _claim_document, _update_document_status, ingest_document_job
 
@@ -92,39 +88,26 @@ def test_storage_key_generation():
     """Verify canonical R2 original path format."""
     uni_id = "018f3a10-0001-7000-8000-000000000001"
     doc_id = "018f3a30-0001-7000-8000-000000000001"
-    key = build_document_storage_key(
-        university_id=uni_id,
-        course_code="PCL 401",
-        document_id=doc_id,
-        file_extension="pdf",
-    )
-    assert key == f"universities/{uni_id}/courses/pcl_401/original/{doc_id}.pdf"
+    assert document_key(uni_id, doc_id, "pdf") == f"{uni_id}/shared/documents/{doc_id}/original.pdf"
+    with pytest.raises(ValueError):
+        document_key("platform", doc_id, "pdf")
+    with pytest.raises(ValueError):
+        document_key(uni_id, doc_id, "../pdf")
 
 
-def test_converted_storage_key_format():  # [VISION FIX]
-    """Verify canonical converted Office-to-PDF path requires university and course."""  # [VISION FIX]
-    import pytest  # [VISION FIX]
-
-    doc_id = "018f3a30-0001-7000-8000-000000000002"  # [VISION FIX]
-    uni_id = "018f3a10-0001-7000-8000-000000000001"  # [VISION FIX]
-    key = build_converted_storage_key(
-        doc_id, university_id=uni_id, course_code="PCL 411"
-    )  # [VISION FIX]
-    assert key == f"universities/{uni_id}/courses/pcl_411/converted/{doc_id}.pdf"  # [VISION FIX]
-
-    with pytest.raises(ValueError):  # [VISION FIX]
-        build_converted_storage_key(doc_id)  # [VISION FIX]
-    with pytest.raises(ValueError):  # [VISION FIX]
-        build_converted_storage_key(doc_id, university_id=uni_id)  # [VISION FIX]
-    with pytest.raises(ValueError):  # [VISION FIX]
-        build_converted_storage_key(doc_id, course_code="PCL 411")  # [VISION FIX]
+def test_converted_storage_key_format():
+    doc_id = "018f3a30-0001-7000-8000-000000000002"
+    uni_id = "018f3a10-0001-7000-8000-000000000001"
+    assert converted_key(uni_id, doc_id) == f"{uni_id}/shared/documents/{doc_id}/converted.pdf"
+    with pytest.raises(ValueError):
+        converted_key("tmp", doc_id)
 
 
 def test_artifact_storage_key_generation():
     """Verify canonical R2 artifact path format nested under university."""
     uni_id = "018f3a10-0001-7000-8000-000000000001"
     art_id = "018f3a30-0001-7000-8000-000000000003"
-    key = build_artifact_storage_key(
+    key = new_artifact_key(
         format_type="pptx",
         file_extension="pptx",
         artifact_id=art_id,
@@ -133,11 +116,11 @@ def test_artifact_storage_key_generation():
     )
     assert (  # [CHAT FIX]
         key  # [CHAT FIX]
-        == f"artifacts/{uni_id}/018f3a10-0001-7000-8000-000000000001/pptx/{art_id}.pptx"  # [CHAT FIX]
+        == f"{uni_id}/private/018f3a10-0001-7000-8000-000000000001/artifacts/{art_id}.pptx"  # [CHAT FIX]
     )  # [CHAT FIX]
 
     # An explicit default university still requires an owner. [CHAT FIX]
-    default_key = build_artifact_storage_key(
+    default_key = new_artifact_key(
         format_type="pdf",
         file_extension="pdf",
         artifact_id=art_id,
@@ -146,7 +129,7 @@ def test_artifact_storage_key_generation():
     )
     assert (  # [CHAT FIX]
         default_key  # [CHAT FIX]
-        == f"artifacts/{DEFAULT_UNIVERSITY_ID}/018f3a10-0001-7000-8000-000000000001/pdf/{art_id}.pdf"  # [CHAT FIX]
+        == f"{DEFAULT_UNIVERSITY_ID}/private/018f3a10-0001-7000-8000-000000000001/artifacts/{art_id}.pdf"  # [CHAT FIX]
     )  # [CHAT FIX]
 
 
@@ -349,7 +332,7 @@ async def test_upload_endpoint_generates_presigned_url(  # [PRELAUNCH FIX]
     assert "storage_key" in data
     assert "presigned_upload_url" in data
     assert data["expires_in_seconds"] == 900
-    assert "pcl_401" in data["storage_key"]
+    assert data["storage_key"].endswith(f"/shared/documents/{data['document_id']}/original.pdf")
 
     # 2. Documents alias path (Roadmap 5.2)
     response_alias = await client.post(

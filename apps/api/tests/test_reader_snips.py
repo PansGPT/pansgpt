@@ -91,7 +91,7 @@ def test_snip_is_rendered_from_authorized_pdf_and_saved_with_server_only_origin(
         if "INSERT INTO public.chat_attachments" in call.args[0]
     )
     assert insert[2:4] == (uuid.UUID(SESSION), OWNER)
-    assert insert[4] == f"chat/{UNI}/{OWNER}/{SESSION}/{response.json()['id']}"
+    assert insert[4] == f"{UNI}/private/{OWNER}/chat/{SESSION}/{response.json()['id']}.png"
     assert insert[6] == "image/png"
     assert json.loads(insert[8]) == {**PAYLOAD, "source": "reader_snip_v1"}
     api.storage_engine.upload_bytes.assert_awaited_once_with(

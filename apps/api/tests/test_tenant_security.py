@@ -233,7 +233,7 @@ def test_upload_uses_authenticated_university(  # [TENANT FIX]
         },  # [TENANT FIX]
     )  # [TENANT FIX]
     assert response.status_code == 201  # [TENANT FIX]
-    assert response.json()["storage_key"].startswith("universities/" + UNI_A + "/")  # [TENANT FIX]
+    assert response.json()["storage_key"].startswith(UNI_A + "/shared/documents/")  # [TENANT FIX]
     assert UNI_B not in response.json()["storage_key"]  # [TENANT FIX]
 
 

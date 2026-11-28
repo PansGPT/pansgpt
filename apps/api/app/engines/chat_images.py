@@ -12,6 +12,7 @@ from app.core.database import get_db_connection
 from app.core.dependencies import UserContext
 from app.engines.reader_snips import require_attachment_source
 from app.engines.storage import storage_engine
+from app.engines.storage_keys import matches_attachment
 from app.engines.vision import sniff_image_mime_type, vision_engine
 
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
@@ -82,19 +83,13 @@ async def owned_image(
 
 def owned_attachment_key(attachment: Mapping[str, object], session_id: str, user_id: str) -> str:
     key = attachment.get("object_key")
-    if isinstance(key, str):
-        parts = key.split("/")
-        try:
-            if len(parts) == 5 and parts[0] == "chat":
-                _, owner, session, attachment_id = map(uuid.UUID, parts[1:])
-                if (
-                    owner == uuid.UUID(user_id)
-                    and session == uuid.UUID(session_id)
-                    and attachment_id == uuid.UUID(str(attachment["id"]))
-                ):
-                    return key
-        except ValueError:
-            pass
+    try:
+        if isinstance(key, str) and matches_attachment(
+            key, uuid.UUID(user_id), uuid.UUID(session_id), uuid.UUID(str(attachment["id"]))
+        ):
+            return key
+    except ValueError:
+        pass
     raise HTTPException(404, "File not found.")
 
 

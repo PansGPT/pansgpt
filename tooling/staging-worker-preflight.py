@@ -133,6 +133,7 @@ def main() -> int:
     parser.add_argument(
         "--redis-host", required=True, help="Staging-only Upstash TCP hostname from its dashboard"
     )
+    parser.add_argument("--require-canonical", action="store_true")
     args = parser.parse_args()
     path = args.env_file.resolve()
     if (
@@ -163,6 +164,14 @@ def main() -> int:
                 "Use literal dotenv values to avoid interpolation from another environment"
             )
         problems += check_targets(values, path.parent, args.redis_host.lower())
+        if args.require_canonical and (
+            values.get("CLOUDFLARE_R2_CANONICAL_BUCKET") != "pansgpt-staging"
+            or not usable_secret(values.get("CLOUDFLARE_R2_CANONICAL_ACCESS_KEY_ID", ""))
+            or not usable_secret(values.get("CLOUDFLARE_R2_CANONICAL_SECRET_ACCESS_KEY", ""))
+            or values.get("CLOUDFLARE_R2_CANONICAL_ACCESS_KEY_ID")
+            == values.get("CLOUDFLARE_R2_ACCESS_KEY_ID")
+        ):
+            problems.append("Verify the new staging bucket and its distinct private credential.")
     except (ValueError, OSError, SyntaxError, StopIteration):
         print("Cannot parse the worker configuration or target URLs.")
         return 2

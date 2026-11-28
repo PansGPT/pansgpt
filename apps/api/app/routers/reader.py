@@ -13,7 +13,6 @@ from fastapi.responses import StreamingResponse
 from starlette.types import Receive, Scope, Send
 
 from app.core.authorization import document_scope_sql, document_viewer, require_university
-from app.core.config import settings
 from app.core.database import get_db_connection
 from app.core.dependencies import UserContext, get_current_user
 from app.core.http_range import pdf_byte_range
@@ -166,9 +165,9 @@ async def pdf_bytes(
             if size is None:
                 raise HTTPException(404, "This document's file is no longer available.")
             selected = pdf_byte_range(byte_range, size)
-        client = await resources.enter_async_context(storage_engine.get_client())
+        client = await resources.enter_async_context(storage_engine.client_for_key(key))
         result = await client.get_object(
-            Bucket=settings.r2_bucket_name,
+            Bucket=storage_engine.bucket_for_key(key),
             Key=key,
             **({"Range": f"bytes={selected[0]}-{selected[1]}"} if selected else {}),
         )

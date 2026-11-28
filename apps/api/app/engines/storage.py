@@ -3,9 +3,8 @@
 # S3-compatible async object storage for university lecture materials & notes
 # ==============================================================================
 import re
-import uuid
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -14,6 +13,7 @@ from botocore.config import Config
 from botocore.exceptions import ClientError  # [LEFTOVER FIX]
 
 from app.core.config import settings
+from app.engines.storage_keys import is_canonical
 
 
 def sanitize_filename_part(text: str) -> str:
@@ -22,60 +22,7 @@ def sanitize_filename_part(text: str) -> str:
     return clean.lower()
 
 
-def build_document_storage_key(
-    university_id: str,
-    course_code: str,
-    document_id: str,
-    file_extension: str = "pdf",
-) -> str:
-    """
-    Construct canonical R2 key:
-    universities/{university_id}/courses/{course_code}/original/{document_id}.{ext}
-    """
-    ext = file_extension.lstrip(".").lower()
-    clean_course = sanitize_filename_part(course_code)
-    return f"universities/{university_id}/courses/{clean_course}/original/{document_id}.{ext}"
-
-
-def build_converted_storage_key(  # [VISION FIX]
-    document_id: str,  # [VISION FIX]
-    university_id: str | None = None,  # [VISION FIX]
-    course_code: str | None = None,  # [VISION FIX]
-) -> str:  # [VISION FIX]
-    """Construct canonical converted R2 key for Office documents converted to PDF:
-    universities/{university_id}/courses/{course_code}/converted/{document_id}.pdf
-    Raises ValueError if university_id or course_code is missing.
-    """  # [VISION FIX]
-    if not university_id or not course_code:  # [VISION FIX]
-        raise ValueError(  # [VISION FIX]
-            f"Cannot build converted storage key for document '{document_id}': "  # [VISION FIX]
-            "both university_id and course_code are required."  # [VISION FIX]
-        )  # [VISION FIX]
-    clean_course = sanitize_filename_part(course_code)  # [VISION FIX]
-    return f"universities/{university_id}/courses/{clean_course}/converted/{document_id}.pdf"  # [VISION FIX]
-
-
 DEFAULT_UNIVERSITY_ID = "01a07664-7a69-7ce0-ad6a-b219462cbde3"
-
-
-def build_artifact_storage_key(
-    format_type: str,
-    file_extension: str,
-    artifact_id: str | None = None,
-    university_id: str | None = None,
-    user_id: str | None = None,  # [CHAT FIX]
-) -> str:
-    """
-    Owner-scoped generated artifacts: artifacts/{university}/{user}/{format}/{id}.{ext}. [CHAT FIX]
-    """
-    if not university_id or not user_id:  # [CHAT FIX]
-        raise ValueError("University and owner are required for generated artifacts.")  # [CHAT FIX]
-    clean_uni = str(uuid.UUID(university_id))  # [CHAT FIX]
-    owner = str(uuid.UUID(user_id))  # [CHAT FIX]
-    clean_fmt = sanitize_filename_part(format_type)
-    ext = file_extension.lstrip(".").lower()
-    art_id = artifact_id or str(uuid.uuid4())
-    return f"artifacts/{clean_uni}/{owner}/{clean_fmt}/{art_id}.{ext}"  # [CHAT FIX]
 
 
 class R2StorageEngine:
@@ -92,7 +39,7 @@ class R2StorageEngine:
         return bool(settings.r2_endpoint_url and settings.r2_access_key and settings.r2_secret_key)
 
     @asynccontextmanager
-    async def get_client(self) -> AsyncIterator[Any]:
+    async def get_client(self, *, canonical: bool = False) -> AsyncIterator[Any]:
         """Async context manager yielding an aioboto3 s3 client."""
         if not self.is_configured:
             raise RuntimeError(
@@ -101,11 +48,40 @@ class R2StorageEngine:
         async with self._session.client(
             "s3",
             endpoint_url=settings.r2_endpoint_url,
-            aws_access_key_id=settings.r2_access_key,
-            aws_secret_access_key=settings.r2_secret_key,
+            aws_access_key_id=settings.CLOUDFLARE_R2_CANONICAL_ACCESS_KEY_ID
+            if canonical
+            else settings.r2_access_key,
+            aws_secret_access_key=settings.CLOUDFLARE_R2_CANONICAL_SECRET_ACCESS_KEY
+            if canonical
+            else settings.r2_secret_key,
             config=self._client_config,
         ) as client:
             yield client
+
+    def bucket_for_key(self, key: str) -> str:
+        if not is_canonical(key):
+            return settings.r2_bucket_name
+        if bucket := settings.r2_canonical_bucket:
+            return bucket
+        if settings.ENVIRONMENT in {"staging", "production"}:
+            raise RuntimeError(
+                "Canonical storage requires an explicit bucket on hosted deployments."
+            )
+        return settings.r2_bucket_name
+
+    def client_for_key(self, key: str) -> AbstractAsyncContextManager[Any]:
+        if self.bucket_for_key(key) != settings.r2_bucket_name:
+            return self.get_client(canonical=True)
+        return self.get_client()
+
+    async def check_buckets(self) -> None:
+        async with self.get_client() as client:
+            await client.head_bucket(Bucket=settings.r2_bucket_name)
+        if bucket := settings.r2_canonical_bucket:
+            if bucket == settings.r2_bucket_name:
+                raise ValueError("Legacy and canonical R2 routes require distinct buckets.")
+            async with self.get_client(canonical=True) as client:
+                await client.head_bucket(Bucket=bucket)
 
     async def generate_presigned_put_url(
         self,
@@ -116,9 +92,9 @@ class R2StorageEngine:
         content_length: int,
     ) -> str:
         """Generate time-limited presigned URL for direct browser/client upload."""
-        async with self.get_client() as s3:
+        async with self.client_for_key(key) as s3:
             params = {
-                "Bucket": settings.r2_bucket_name,
+                "Bucket": self.bucket_for_key(key),
                 "Key": key,
                 "ContentType": content_type,
                 "ContentLength": content_length,
@@ -144,8 +120,8 @@ class R2StorageEngine:
         if signature is None or not len(signature) <= size <= settings.MAX_UPLOAD_MB * 1024 * 1024:
             raise ValueError("Invalid document upload")
         try:
-            async with self.get_client() as s3:
-                target = {"Bucket": settings.r2_bucket_name, "Key": key}
+            async with self.client_for_key(key) as s3:
+                target = {"Bucket": self.bucket_for_key(key), "Key": key}
                 head = await s3.head_object(**target)
                 etag = head.get("ETag")
                 if (
@@ -183,9 +159,9 @@ class R2StorageEngine:
         expires_in: int = 900,
     ) -> str:
         """Generate time-limited presigned URL for edge PDF streaming."""
-        async with self.get_client() as s3:
+        async with self.client_for_key(key) as s3:
             params = {
-                "Bucket": settings.r2_bucket_name,
+                "Bucket": self.bucket_for_key(key),
                 "Key": key,
             }
             url = await s3.generate_presigned_url(
@@ -197,9 +173,9 @@ class R2StorageEngine:
 
     async def download_bytes(self, key: str, *, max_bytes: int | None = None) -> bytes:
         """Download raw bytes of an object from R2."""
-        async with self.get_client() as s3:
+        async with self.client_for_key(key) as s3:
             response = await s3.get_object(
-                Bucket=settings.r2_bucket_name,
+                Bucket=self.bucket_for_key(key),
                 Key=key,
             )
             body = response["Body"]
@@ -224,9 +200,9 @@ class R2StorageEngine:
         content_type: str = "application/pdf",
     ) -> None:
         """Direct upload of bytes to R2."""
-        async with self.get_client() as s3:
+        async with self.client_for_key(key) as s3:
             await s3.put_object(
-                Bucket=settings.r2_bucket_name,
+                Bucket=self.bucket_for_key(key),
                 Key=key,
                 Body=data,
                 ContentType=content_type,
@@ -235,9 +211,9 @@ class R2StorageEngine:
     async def get_object_size(self, key: str) -> int | None:  # [LEFTOVER FIX]
         """Return stored bytes from HEAD; only a missing object returns None. [LEFTOVER FIX]"""
         try:  # [LEFTOVER FIX]
-            async with self.get_client() as s3:  # [LEFTOVER FIX]
+            async with self.client_for_key(key) as s3:  # [LEFTOVER FIX]
                 response = await s3.head_object(  # [LEFTOVER FIX]
-                    Bucket=settings.r2_bucket_name,  # [LEFTOVER FIX]
+                    Bucket=self.bucket_for_key(key),  # [LEFTOVER FIX]
                     Key=key,  # [LEFTOVER FIX]
                 )  # [LEFTOVER FIX]
                 return int(response["ContentLength"])  # [LEFTOVER FIX]
@@ -253,9 +229,9 @@ class R2StorageEngine:
     async def object_exists(self, key: str) -> bool:
         """Check if an object exists in the active bucket."""
         try:
-            async with self.get_client() as s3:
+            async with self.client_for_key(key) as s3:
                 await s3.head_object(
-                    Bucket=settings.r2_bucket_name,
+                    Bucket=self.bucket_for_key(key),
                     Key=key,
                 )
                 return True
@@ -265,9 +241,9 @@ class R2StorageEngine:
     async def delete_object(self, key: str) -> bool:
         """Delete an object from R2."""
         try:
-            async with self.get_client() as s3:
+            async with self.client_for_key(key) as s3:
                 await s3.delete_object(
-                    Bucket=settings.r2_bucket_name,
+                    Bucket=self.bucket_for_key(key),
                     Key=key,
                 )
                 return True

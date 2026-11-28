@@ -616,12 +616,7 @@ class DocumentIngestionEngine:
             if doc_row is None:
                 return "superseded"
             generation = doc_row.get("ingestion_lock_id")
-            if not storage_key and doc_row:  # [IMAGES PHASE]
-                storage_key = (
-                    doc_row["converted_key"] or doc_row["storage_key"] or ""
-                )  # [IMAGES PHASE]
-            elif doc_row and doc_row["converted_key"]:  # [IMAGES PHASE]
-                storage_key = doc_row["converted_key"]  # [IMAGES PHASE]
+            storage_key = doc_row["converted_key"] or doc_row["storage_key"]
 
             # Re-open PDF from R2  # [IMAGES PHASE]
             pdf_bytes = await storage_engine.download_bytes(storage_key)  # [IMAGES PHASE]
