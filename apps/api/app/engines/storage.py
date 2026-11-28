@@ -7,6 +7,7 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
+from urllib.parse import urlsplit
 
 import aioboto3
 from botocore.config import Config
@@ -111,6 +112,8 @@ class R2StorageEngine:
         key: str,
         content_type: str = "application/pdf",
         expires_in: int = 900,
+        *,
+        content_length: int,
     ) -> str:
         """Generate time-limited presigned URL for direct browser/client upload."""
         async with self.get_client() as s3:
@@ -118,6 +121,8 @@ class R2StorageEngine:
                 "Bucket": settings.r2_bucket_name,
                 "Key": key,
                 "ContentType": content_type,
+                "ContentLength": content_length,
+                "IfNoneMatch": "*",
             }
             url = await s3.generate_presigned_url(
                 ClientMethod="put_object",
@@ -125,6 +130,52 @@ class R2StorageEngine:
                 ExpiresIn=expires_in,
             )
             return url
+
+    async def verify_document_upload(self, key: str, size: int, mime_type: str) -> str | None:
+        """Verify the immutable upload and take a conditional, bounded type probe."""
+        signatures = {
+            "application/pdf": b"%PDF-",
+            "application/msword": b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",
+            "application/vnd.ms-powerpoint": b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document": b"PK\x03\x04",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation": b"PK\x03\x04",
+        }
+        signature = signatures.get(mime_type)
+        if signature is None or not len(signature) <= size <= settings.MAX_UPLOAD_MB * 1024 * 1024:
+            raise ValueError("Invalid document upload")
+        try:
+            async with self.get_client() as s3:
+                target = {"Bucket": settings.r2_bucket_name, "Key": key}
+                head = await s3.head_object(**target)
+                etag = head.get("ETag")
+                if (
+                    not etag
+                    or head.get("ContentLength") != size
+                    or head.get("ContentType") != mime_type
+                ):
+                    raise ValueError("Upload does not match its reservation")
+                probe = await s3.get_object(
+                    **target,
+                    IfMatch=etag,
+                    Range=f"bytes=0-{len(signature) - 1}",
+                )
+                body = probe["Body"]
+                # The SDK context enters the transport response. Reads stay on
+                # its streaming wrapper to keep the probe bounded.
+                async with body:
+                    sample = bytearray()
+                    while len(sample) < len(signature):
+                        chunk = await body.read(len(signature) - len(sample))
+                        if not chunk:
+                            break
+                        sample.extend(chunk)
+                    if sample != signature:
+                        raise ValueError("Upload does not match the declared file type")
+                return str(etag)
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") in {"404", "NoSuchKey", "NotFound"}:
+                return None
+            raise
 
     async def generate_presigned_get_url(
         self,
@@ -223,27 +274,28 @@ class R2StorageEngine:
         except Exception:
             return False
 
-    async def put_bucket_cors(self, allowed_origins: list[str] | None = None) -> bool:
-        """
-        Configure CORS rules on the R2 bucket to allow web frontend direct PUT/GET uploads.
-        """
-        origins = allowed_origins or [
-            "http://localhost:3000",
-            "http://localhost:3001",
-            "https://pansgpt.com",
-            "https://app.pansgpt.com",
-            "https://staging.pansgpt.com",
-            "https://*.vercel.app",
-        ]
+    async def put_bucket_cors(self, allowed_origins: list[str]) -> bool:
+        """Apply the minimal browser upload and signed download CORS policy."""
+        if not allowed_origins:
+            raise ValueError("Provide exact approved browser origins.")
+        for origin in allowed_origins:
+            parsed = urlsplit(origin)
+            if (
+                parsed.scheme not in {"https", "http"}
+                or not parsed.hostname
+                or "*" in origin
+                or parsed.username
+                or origin != f"{parsed.scheme}://{parsed.netloc}"
+            ):
+                raise ValueError("Provide exact approved browser origins.")
         cors_configuration = {
             "CORSRules": [
                 {
-                    "AllowedHeaders": ["*"],
-                    "AllowedMethods": ["GET", "PUT", "POST", "HEAD"],
-                    "AllowedOrigins": origins,
-                    "ExposeHeaders": ["ETag"],
-                    "MaxAgeSeconds": 3600,
-                }
+                    "AllowedHeaders": ["Content-Type", "If-None-Match"],
+                    "AllowedMethods": ["PUT"],
+                    "AllowedOrigins": allowed_origins,
+                },
+                {"AllowedMethods": ["GET"], "AllowedOrigins": allowed_origins},
             ]
         }
         try:

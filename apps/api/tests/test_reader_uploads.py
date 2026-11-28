@@ -106,7 +106,11 @@ async def test_bound_chat_accepts_real_supporting_uploads_with_private_storage(
         files={"file": ("supporting-material", data, kind)},
     )
     assert response.status_code == 201, response.text
-    values = conn.execute.call_args.args
+    values = next(
+        call.args
+        for call in conn.execute.call_args_list
+        if "INSERT INTO public.chat_attachments" in call.args[0]
+    )
     assert values[2] == session and values[3] == tenant_state.user.id
     assert "Synthetic" in values[8]
     assert upload.call_args.args[0].startswith(

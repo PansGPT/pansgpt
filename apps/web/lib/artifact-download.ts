@@ -2,7 +2,7 @@ import type { ArtifactItem } from "./sse-parser";
 
 const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const artifactKey = new RegExp(
-  `^artifacts/${uuid}/${uuid}/(?:docs|pdf|pptx|md)/[a-z0-9_.-]+$`,
+  `^(?:artifacts/${uuid}/${uuid}|universities/${uuid}/artifacts)/(?:docs|pdf|pptx|md)/[a-z0-9_.-]+$`,
   "i"
 );
 

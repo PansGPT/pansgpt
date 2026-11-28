@@ -5,6 +5,7 @@ from uuid import UUID
 import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
+from app.core.authorization import FINALIZED_DOCUMENT
 from app.core.config import settings
 from app.core.dependencies import UserContext, get_current_user, require_api_key
 from app.engines import governance as service
@@ -86,9 +87,9 @@ async def material_file(
         service.permit(actor, "materials")
         scope = service.tenant(user, actor, university_id)
         row = await conn.fetchrow(
-            """SELECT title,storage_key FROM public.documents WHERE id=$1
+            f"""SELECT title,storage_key FROM public.documents WHERE id=$1
         AND ($2::uuid IS NULL OR university_id=$2) AND deleted_at IS NULL
-        AND ($3::boolean OR uploaded_by=$4)""",
+        AND {FINALIZED_DOCUMENT} AND ($3::boolean OR uploaded_by=$4)""",
             document_id,
             scope,
             actor.role != "lecturer",
@@ -186,6 +187,4 @@ async def confirm_material_upload(
     if row is None:
         raise HTTPException(404, "Upload not found in your workspace.")
     scoped = UserContext(**{**dict(user), "university_id": row["university_id"]})
-    return await confirm_document_upload(
-        str(document_id), auth_user=scoped, _document_scope=str(document_id)
-    )
+    return await confirm_document_upload(str(document_id), auth_user=scoped)

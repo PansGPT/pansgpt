@@ -55,7 +55,7 @@ from app.engines.intent_classifier import intent_classifier
 from app.engines.llm import llm_engine
 from app.engines.message_context import saved_message_context
 from app.engines.rag import rag_engine  # [CHAT FIX 2]
-from app.engines.reader_snips import require_reader_attachments
+from app.engines.reader_snips import require_attachment_source, require_reader_attachments
 from app.engines.recovery import retry_transient
 from app.engines.thinking import ThinkingStreamParser, strip_thinking_tokens
 from app.engines.tool_policy import retry_safe_tool
@@ -716,6 +716,7 @@ async def stream_chat_session(
                     async_phase("image_analysis"),
                 ):
                     for image in image_attachments:
+                        await require_attachment_source(image, current_user)
                         image["extracted_text"] = await analyze_image(
                             image, turn.prompt, session_id, user_id, university_id
                         )
@@ -1157,7 +1158,39 @@ async def stream_chat_session(
                             yield update
                 elif event_type == "artifact_ready":
                     dumped = data.model_dump() if hasattr(data, "model_dump") else data
-                    persisted_parts["artifacts"].append(dumped)
+                    sources = {
+                        document
+                        for document in (
+                            payload.document_id,
+                            *(citation.document_id for citation in citations),
+                        )
+                        if document
+                    }
+                    persisted_parts["artifacts"].append(
+                        {
+                            **dumped,
+                            "source_document_ids": sorted(sources),
+                            "personal_sources_verified": not (
+                                sources
+                                or payload.course_code
+                                or history_turns
+                                or rag_context
+                                or classification.requires_rag
+                                or any(
+                                    item.get("tool_name")
+                                    not in {
+                                        "create_doc",
+                                        "create_pdf",
+                                        "create_pptx",
+                                        "create_md",
+                                        "plot_graph",
+                                    }
+                                    for item in persisted_parts["tools"]
+                                )
+                                or turn.attachments
+                            ),
+                        }
+                    )
                     for item in reversed(persisted_parts["tools"]):
                         if item.get("tool_name") == dumped.get("skill_name"):
                             item["status"] = "success"

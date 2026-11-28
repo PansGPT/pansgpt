@@ -13,6 +13,7 @@ from fastapi import HTTPException  # [CHAT FIX 2]
 from pydantic import ValidationError
 
 from app.engines.storage import build_artifact_storage_key, r2_storage
+from app.engines.storage_retention import schedule_uncommitted_object_cleanup
 from app.models.chat import ArtifactReadyPayload
 from app.models.presentation import PresentationContentSlide, PresentationSource
 from app.models.study_artifacts import (
@@ -251,6 +252,7 @@ class SkillExecutionEngine:
         if not r2_storage.is_configured:
             raise HTTPException(status_code=503, detail="Artifact storage is unavailable.")
         try:
+            await schedule_uncommitted_object_cleanup(key)
             await asyncio.wait_for(r2_storage.upload_bytes(key, data, content_type), timeout=15.0)
         except Exception as exc:
             logger.warning("artifact_r2_upload_failed", error_type=type(exc).__name__)

@@ -9,6 +9,8 @@ from fastapi import HTTPException
 from PIL import Image, ImageOps
 
 from app.core.database import get_db_connection
+from app.core.dependencies import UserContext
+from app.engines.reader_snips import require_attachment_source
 from app.engines.storage import storage_engine
 from app.engines.vision import sniff_image_mime_type, vision_engine
 
@@ -41,43 +43,69 @@ def image_pixels(
 
 
 async def owned_image(
-    attachment_id: str, session_id: str, user_id: str, university_id: str
+    attachment_id: str, session_id: str, user_id: str, university_id: str | None
 ) -> dict[str, object]:
     try:
-        attachment, session, owner, university = map(
-            uuid.UUID, (attachment_id, session_id, user_id, university_id)
-        )
+        attachment, session, owner = map(uuid.UUID, (attachment_id, session_id, user_id))
     except ValueError as exc:
         raise HTTPException(404, "Image attachment not found.") from exc
     async with get_db_connection() as conn:
         if conn is None:
             raise HTTPException(503, "Image storage is unavailable.")
         row = await conn.fetchrow(
-            """SELECT a.id,a.object_key,a.filename,a.content_type,a.byte_size FROM public.chat_attachments a
+            """SELECT a.id,a.object_key,a.filename,a.content_type,a.byte_size,a.extracted_text,
+              s.document_id,u.current_level::text,u.roles,u.university_id FROM public.chat_attachments a
             JOIN public.chat_sessions s ON s.id=a.session_id AND s.user_id=a.user_id
             JOIN public.users u ON u.id=a.user_id
-            WHERE a.id=$1 AND a.session_id=$2 AND a.user_id=$3 AND u.university_id=$4
-              AND s.deleted_at IS NULL AND u.deleted_at IS NULL AND a.content_type IN ('image/png','image/jpeg')""",
+            WHERE a.id=$1 AND a.session_id=$2 AND a.user_id=$3
+              AND s.deleted_at IS NULL AND u.deleted_at IS NULL
+              AND u.account_status='active' AND a.content_type IN ('image/png','image/jpeg')""",
             attachment,
             session,
             owner,
-            university,
         )
     if row is None:
         raise HTTPException(404, "Image attachment not found.")
+    await require_attachment_source(
+        row,
+        UserContext(
+            id=owner,
+            email="",
+            role="student",
+            roles=row.get("roles") or ["student"],
+            university_id=row.get("university_id"),
+            current_level=row.get("current_level"),
+        ),
+    )
     return dict(row)
 
 
+def owned_attachment_key(attachment: Mapping[str, object], session_id: str, user_id: str) -> str:
+    key = attachment.get("object_key")
+    if isinstance(key, str):
+        parts = key.split("/")
+        try:
+            if len(parts) == 5 and parts[0] == "chat":
+                _, owner, session, attachment_id = map(uuid.UUID, parts[1:])
+                if (
+                    owner == uuid.UUID(user_id)
+                    and session == uuid.UUID(session_id)
+                    and attachment_id == uuid.UUID(str(attachment["id"]))
+                ):
+                    return key
+        except ValueError:
+            pass
+    raise HTTPException(404, "File not found.")
+
+
 async def image_bytes(
-    attachment: Mapping[str, object], session_id: str, user_id: str, university_id: str
+    attachment: Mapping[str, object], session_id: str, user_id: str, university_id: str | None
 ) -> bytes:
-    expected = f"chat/{uuid.UUID(university_id)}/{uuid.UUID(user_id)}/{uuid.UUID(session_id)}/{uuid.UUID(str(attachment['id']))}"
-    if attachment.get("object_key") != expected or attachment.get("content_type") not in {
-        "image/png",
-        "image/jpeg",
-    }:
+    if attachment.get("content_type") not in {"image/png", "image/jpeg"}:
         raise HTTPException(404, "Image attachment not found.")
-    return await storage_engine.download_bytes(expected, max_bytes=MAX_IMAGE_BYTES)
+    return await storage_engine.download_bytes(
+        owned_attachment_key(attachment, session_id, user_id), max_bytes=MAX_IMAGE_BYTES
+    )
 
 
 async def analyze_image(

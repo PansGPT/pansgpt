@@ -305,14 +305,17 @@ async def test_upload_failure_does_not_leave_orphaned_r2_objects(client, tenant_
         yield conn
 
     upload = AsyncMock()
+    reserve = AsyncMock()
     remove = AsyncMock(return_value=True)
+    monkeypatch.setattr(routes, "schedule_uncommitted_object_cleanup", reserve)
     monkeypatch.setattr(routes, "get_db_connection", database)
     monkeypatch.setattr(routes.storage_engine, "upload_bytes", upload)
     monkeypatch.setattr(routes.storage_engine, "delete_object", remove)
-    with pytest.raises(RuntimeError, match="Simulated persistence failure"):
-        await client.post(
-            f"/api/v1/ai/chat/sessions/{owned}/attachments",
-            files={"file": ("study.txt", io.BytesIO(b"Synthetic text"), "text/plain")},
-        )
+    response = await client.post(
+        f"/api/v1/ai/chat/sessions/{owned}/attachments",
+        files={"file": ("study.txt", io.BytesIO(b"Synthetic text"), "text/plain")},
+    )
+    assert response.status_code == 503
     upload.assert_awaited_once()
-    remove.assert_awaited_once_with(upload.await_args.args[0])
+    reserve.assert_awaited_once_with(upload.await_args.args[0])
+    remove.assert_not_awaited()

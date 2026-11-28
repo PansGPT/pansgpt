@@ -1,10 +1,10 @@
 """Retry external object deletion after the database's daily retention transaction."""
 
+import asyncio
 from typing import Any
 
 import structlog
 
-from app.core.config import settings
 from app.core.database import close_db_pool, get_db_connection, init_db_pool, start_db_recovery
 from app.engines.job_outbox import reconcile_jobs
 from app.engines.storage import storage_engine
@@ -26,41 +26,57 @@ async def shutdown(ctx: dict[str, Any]) -> None:
 
 
 async def cleanup_storage(ctx: dict[str, Any]) -> None:
+    # The lease avoids duplicate work and expires after a crashed consumer. Exact
+    # keys come from committed deletion triggers or pre-upload compensation.
     async with get_db_connection() as conn:
         if conn is None:
             return
         rows = await conn.fetch(
-            "SELECT * FROM public.storage_cleanup_jobs ORDER BY created_at LIMIT 20;"
+            """WITH due AS (
+                SELECT id FROM public.storage_cleanup_jobs
+                WHERE NOT is_prefix AND attempts<10 AND next_attempt_at<=now()
+                ORDER BY next_attempt_at,id LIMIT 20 FOR UPDATE SKIP LOCKED
+            )
+            UPDATE public.storage_cleanup_jobs j SET next_attempt_at=now()+interval '5 minutes'
+            FROM due WHERE j.id=due.id RETURNING j.*"""
         )
     for row in rows:
+        job = (row["id"], row["next_attempt_at"])
         try:
-            if row["is_prefix"]:
-                async with storage_engine.get_client() as s3:
-                    paginator = s3.get_paginator("list_objects_v2")
-                    async for page in paginator.paginate(
-                        Bucket=settings.r2_bucket_name, Prefix=row["object_key"]
-                    ):
-                        keys = [{"Key": obj["Key"]} for obj in page.get("Contents", [])]
-                        if keys:
-                            result = await s3.delete_objects(
-                                Bucket=settings.r2_bucket_name, Delete={"Objects": keys}
-                            )
-                            if result.get("Errors"):
-                                raise RuntimeError("Storage rejected object deletion")
-            elif not await storage_engine.delete_object(row["object_key"]):
-                raise RuntimeError("Storage object deletion failed")
+            async with get_db_connection() as conn:
+                if conn is None:
+                    continue
+                referenced = await conn.fetchval(
+                    "SELECT public.storage_object_referenced($1)", row["object_key"]
+                )
+                if referenced:
+                    await conn.execute(
+                        """DELETE FROM public.storage_cleanup_jobs
+                        WHERE id=$1 AND next_attempt_at=$2
+                          AND public.storage_object_referenced(object_key)""",
+                        *job,
+                    )
+                    continue
+            async with asyncio.timeout(12):
+                if not await storage_engine.delete_object(row["object_key"]):
+                    raise RuntimeError("Storage object deletion failed")
             async with get_db_connection() as conn:
                 if conn is not None:
                     await conn.execute(
-                        "DELETE FROM public.storage_cleanup_jobs WHERE id=$1;", row["id"]
+                        "DELETE FROM public.storage_cleanup_jobs WHERE id=$1 AND next_attempt_at=$2",
+                        *job,
                     )
         except Exception as exc:
             logger.warning(
                 "storage_cleanup_retry", job_id=str(row["id"]), error_type=type(exc).__name__
             )
+            delay = min(3600, 30 * 2 ** row["attempts"])
             async with get_db_connection() as conn:
                 if conn is not None:
                     await conn.execute(
-                        "UPDATE public.storage_cleanup_jobs SET attempts=attempts+1 WHERE id=$1;",
-                        row["id"],
+                        """UPDATE public.storage_cleanup_jobs SET attempts=attempts+1,
+                        next_attempt_at=now()+$3::integer*interval '1 second'
+                        WHERE id=$1 AND next_attempt_at=$2""",
+                        *job,
+                        delay,
                     )

@@ -251,14 +251,10 @@ async def _lookup_user_profile(
                     raise HTTPException(
                         status_code=401, detail="Your session has ended. Sign in again."
                     )
-            governance_columns = (
-                ", account_status, (SELECT status FROM public.universities WHERE id=users.university_id) AS institution_status"
-                if settings.ENABLE_GOVERNANCE
-                else ""
-            )
             row = await conn.fetchrow(
                 "SELECT roles, university_id, first_name, last_name, current_level, "
-                "terms_accepted_at::text, deleted_at" + governance_columns + " "
+                "terms_accepted_at::text, deleted_at, account_status, "
+                "(SELECT status FROM public.universities WHERE id=users.university_id) AS institution_status "
                 "FROM public.users WHERE id = $1;",
                 uuid.UUID(user_id),
             )

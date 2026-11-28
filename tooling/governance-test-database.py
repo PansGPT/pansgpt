@@ -7,8 +7,8 @@ search: it verifies the governance migration and its actual PostgreSQL queries.
 """
 
 import asyncio
-import sys
 import re
+import sys
 from pathlib import Path
 
 import asyncpg
@@ -45,9 +45,10 @@ async def main() -> None:
             await conn.execute('CREATE FUNCTION public.set_updated_at() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.updated_at=now(); RETURN NEW; END $$;')
             files = {
                 '20260906090002_identity_and_tenancy.sql':['universities','academic_terms','users','invitations'],
-                '20260906090003_content_and_ingestion.sql':['documents'],
-                '20260906090005_ai_and_chat.sql':['ai_telemetry'],
-                '20260906090006_academic_operations_and_notes.sql':['timetables','student_tasks','course_knowledge','exam_restrictions','system_settings','system_settings_history','audit_logs'],
+                '20260906090003_content_and_ingestion.sql':['documents','document_notes'],
+                '20260906090004_learning_and_quizzes.sql':['quizzes'],
+                '20260906090005_ai_and_chat.sql':['ai_telemetry','chat_sessions','chat_messages'],
+                '20260906090006_academic_operations_and_notes.sql':['timetables','student_tasks','general_notes','course_knowledge','exam_restrictions','system_settings','system_settings_history','audit_logs'],
                 '20260911010001_phase4_database_foundation_complete.sql':['exam_timetables','support_tickets','support_ticket_replies'],
             }
             for name,tables in files.items():
@@ -58,12 +59,37 @@ async def main() -> None:
                     await conn.execute(match[0])
                     await conn.execute(f'ALTER TABLE public.{table} ENABLE ROW LEVEL SECURITY')
             await conn.execute(helpers)
+            # Exercise retention and RLS on native PostgreSQL without scheduling jobs.
+            await conn.execute("""
+                CREATE SCHEMA cron;
+                CREATE FUNCTION cron.schedule(text, text, text) RETURNS bigint LANGUAGE sql
+                AS $$ SELECT 1::bigint $$;
+                GRANT USAGE ON SCHEMA auth TO authenticated;
+                GRANT SELECT ON public.users TO authenticated;
+                CREATE POLICY storage_test_user_self ON public.users FOR SELECT TO authenticated
+                    USING (id=auth.uid());
+                GRANT SELECT,INSERT,UPDATE,DELETE,TRUNCATE ON public.documents TO authenticated;
+                ALTER TABLE public.chat_sessions ADD COLUMN is_pinned boolean NOT NULL DEFAULT false;
+            """)
+            policy_source = (MIGRATIONS/'20260906090008_row_level_security.sql').read_text(encoding='utf-8')
+            for policy in ("documents_select_student", "documents_admin_all"):
+                policy_sql = re.search(r"CREATE POLICY " + policy + r"\b[\s\S]*?;", policy_source)
+                await conn.execute(policy_sql[0])
             await conn.execute((MIGRATIONS/'20261020091000_durable_ingestion.sql').read_text(encoding='utf-8'))
             await conn.execute((MIGRATIONS/'20261020095000_invitation_redemption.sql').read_text(encoding='utf-8'))
+            for migration in (
+                "20261020101000_retention_jobs.sql",
+                "20261023090000_chat_interactions.sql",
+                "20261024090000_conversation_discovery.sql",
+                "20261024091000_fix_chat_artifact_cleanup.sql",
+            ):
+                sql = (MIGRATIONS / migration).read_text(encoding="utf-8")
+                await conn.execute(sql.replace("CREATE EXTENSION IF NOT EXISTS pg_cron;", ""))
             await conn.execute('GRANT SELECT,INSERT,UPDATE,DELETE ON public.invitations TO authenticated')
             await conn.execute((MIGRATIONS/'20261102120000_student_activity_and_timetable_contracts.sql').read_text(encoding='utf-8'))
             await conn.execute((MIGRATIONS/'20261113120000_administrative_governance.sql').read_text(encoding='utf-8'))
             await conn.execute((MIGRATIONS/'20261127120000_scope_live_timetable_uniqueness.sql').read_text(encoding='utf-8'))
+            await conn.execute((MIGRATIONS/'20261128120000_storage_ownership_and_upload_integrity.sql').read_text(encoding='utf-8'))
         print('Prepared isolated governance schema from canonical table DDL and governance migration.')
     finally:
         await conn.close()

@@ -62,7 +62,7 @@ def test_approval_uses_verified_reviewer_and_university_scope(  # [CHAT FIX 2]
             row[field] = args[int(index) - 1]  # [CHAT FIX 2]
         if "reviewed_at = now()" in sql:  # [CHAT FIX 2]
             row["reviewed_at"] = "database-now"  # [CHAT FIX 2]
-        return {"id": document_id}  # [CHAT FIX 2]
+        return {"id": document_id, "embedding_status": "completed"}  # [CHAT FIX 2]
 
     async def detail(*args: object, **kwargs: object) -> dict[str, Any]:  # [CHAT FIX 2]
         return dict(  # [CHAT FIX 2]

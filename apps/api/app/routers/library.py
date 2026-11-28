@@ -12,7 +12,14 @@ import asyncpg
 from botocore.exceptions import ClientError
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
-from app.core.authorization import require_scoped_document, require_university  # [TENANT FIX]
+from app.core.authorization import (
+    DOCUMENT_SCOPE,
+    FINALIZED_DOCUMENT,
+    document_scope_sql,
+    document_viewer,
+    require_scoped_document,
+    require_university,
+)
 from app.core.config import settings
 from app.core.database import DatabaseUnavailable, get_db_connection, require_db_connection
 from app.core.dependencies import (  # [TENANT FIX]
@@ -22,10 +29,11 @@ from app.core.dependencies import (  # [TENANT FIX]
     require_lecturer,  # [PRELAUNCH FIX]
 )  # [TENANT FIX]
 from app.core.ids import uuid7  # [LEFTOVER FIX]
-from app.engines.arq_producer import enqueue_ingestion_job
+from app.engines.arq_producer import dispatch_ingestion_job, enqueue_ingestion_job
+from app.engines.artifact_access import require_saved_artifact
+from app.engines.job_outbox import record_job
 from app.engines.presentations import presentation_preview
 from app.engines.storage import (
-    DEFAULT_UNIVERSITY_ID,
     build_document_storage_key,
     storage_engine,
 )
@@ -59,14 +67,12 @@ async def get_document_thumbnail(
     async with get_db_connection() as conn:
         if conn is None:
             raise HTTPException(status_code=503, detail="Preview is unavailable.")
-        can_review = bool(set(auth_user.roles) & {"lecturer", "university_admin", "super_admin"})
         row = await conn.fetchrow(
             "SELECT storage_key, converted_key FROM public.documents "
-            "WHERE id = $1 AND university_id = $2 AND deleted_at IS NULL "
-            "AND (status = 'active' OR $3);",
-            uuid.UUID(document_id),
+            f"WHERE {DOCUMENT_SCOPE} AND id=$3",
             require_university(auth_user),
-            can_review,
+            document_viewer(auth_user),
+            uuid.UUID(document_id),
         )
     if row is None:
         raise HTTPException(status_code=404, detail="Document not found.")
@@ -121,6 +127,8 @@ async def initialize_document_upload(
         ext = payload.upload_extension()  # [PRELAUNCH FIX]
     except ValueError as exc:  # [PRELAUNCH FIX]
         raise HTTPException(status_code=400, detail=str(exc)) from exc  # [PRELAUNCH FIX]
+    if payload.file_size_bytes <= 0:
+        raise HTTPException(422, "Choose a nonempty document.")
     if payload.file_size_bytes > settings.MAX_UPLOAD_MB * 1024 * 1024:  # [PRELAUNCH FIX]
         raise HTTPException(  # [PRELAUNCH FIX]
             status_code=413,  # [PRELAUNCH FIX]
@@ -167,8 +175,8 @@ async def initialize_document_upload(
                 "INSERT INTO public.documents ("  # [PRELAUNCH FIX]
                 "id, university_id, title, course_code, course_title, topic, lecturer_name, "  # [PRELAUNCH FIX]
                 "storage_key, file_size_bytes, mime_type, target_levels, academic_session, "  # [PRELAUNCH FIX]
-                "semester, status, embedding_status, uploaded_by) VALUES ("  # [PRELAUNCH FIX]
-                "$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'pending', $15);",  # [PRELAUNCH FIX]
+                "semester, status, embedding_status, uploaded_by, upload_expires_at) VALUES ("  # [PRELAUNCH FIX]
+                "$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'pending', $15, now()+interval '15 minutes');",  # [PRELAUNCH FIX]
                 uuid.UUID(doc_id),  # [PRELAUNCH FIX]
                 uuid.UUID(university_id),  # [PRELAUNCH FIX]
                 payload.title,  # [PRELAUNCH FIX]
@@ -196,7 +204,8 @@ async def initialize_document_upload(
                 presigned_url = await storage_engine.generate_presigned_put_url(  # [PRELAUNCH FIX]
                     key=storage_key,  # [PRELAUNCH FIX]
                     content_type=payload.mime_type,  # [PRELAUNCH FIX]
-                    expires_in=900,  # [PRELAUNCH FIX]
+                    expires_in=900,
+                    content_length=payload.file_size_bytes,
                 )  # [PRELAUNCH FIX]
                 if not presigned_url:  # [PRELAUNCH FIX]
                     raise OSError("Upload storage returned no link.")  # [PRELAUNCH FIX]
@@ -241,78 +250,95 @@ async def initialize_document_upload(
 async def confirm_document_upload(
     document_id: str,
     auth_user: UserContext = Depends(require_lecturer),  # [PRELAUNCH FIX]
-    _document_scope: str = Depends(require_scoped_document),  # [TENANT FIX]
 ) -> ConfirmUploadResponse:
-    """
-    Called by client immediately after successfully PUTting bytes directly to R2.
-    Active documents enter ingestion; pending reviews wait for verified approval. [CHAT FIX 2]
-    """
-    storage_key = None
-    if settings.DATABASE_URL:
-        try:
-            async with require_db_connection(timeout=3) as conn:
-                row = await conn.fetchrow(
-                    "SELECT storage_key, status FROM public.documents "  # [CHAT FIX 2]
-                    "WHERE id = $1 AND deleted_at IS NULL;",
-                    uuid.UUID(document_id),
-                )
-                if not row:
-                    raise HTTPException(
-                        status_code=status.HTTP_404_NOT_FOUND,
-                        detail=f"Document {document_id} not found",
-                    )
-                storage_key = row["storage_key"]
-
-                if row["status"] == "pending_review":  # [CHAT FIX 2]
-                    return ConfirmUploadResponse(
-                        document_id=document_id,
-                        mode="awaiting_approval",
-                        message="Upload received. Processing will start after approval.",
-                    )
-                if row["status"] != "active":  # [CHAT FIX 2]
-                    raise HTTPException(
-                        status_code=409, detail="Only approved documents can be processed."
-                    )
-
-                confirmed = await conn.fetchrow(  # [CHAT FIX 2]
-                    """
-                    UPDATE public.documents
-                    SET embedding_status = 'pending', updated_at = now()
-                    WHERE id = $1 AND status = 'active' AND deleted_at IS NULL AND embedding_status='pending'
-                    RETURNING storage_key; -- [CHAT FIX 2]
-                    """,
-                    uuid.UUID(document_id),
-                )
-                if not confirmed:
-                    raise HTTPException(
-                        status_code=409,
-                        detail="Document is no longer awaiting ingestion. Use re-embed for a replacement run.",
-                    )
-        except HTTPException:
-            raise
-        except Exception as e:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Unable to confirm the document upload.",  # [CHAT FIX 2]
-            ) from e
-
-    if not storage_key:
-        raise HTTPException(
-            status_code=503, detail="Document storage metadata is unavailable."
-        )  # [CHAT FIX 2]
-
-    job_id = await enqueue_ingestion_job(document_id, storage_key)
-    if not job_id:  # [CHAT FIX 2] There is no synchronous fallback when the queue fails.
-        raise HTTPException(
-            status_code=503, detail="Processing could not be queued. Retry confirmation."
-        )
-
-    return ConfirmUploadResponse(
-        document_id=document_id,
-        job_id=job_id,
-        mode="queued",
-        message="Document upload confirmed. Background processing pipeline dispatched.",
+    """Finalize an owned immutable upload and commit its outbox entry exactly once."""
+    try:
+        document_uuid = uuid.UUID(document_id)
+    except ValueError as exc:
+        raise HTTPException(404, "Upload not found.") from exc
+    roles = set(auth_user.roles) | {auth_user.role}
+    university = (
+        None
+        if "super_admin" in roles and settings.ENABLE_GOVERNANCE
+        else require_university(auth_user)
     )
+    scope = (document_uuid, university, auth_user.id)
+    select = """
+        SELECT id, storage_key, file_size_bytes, mime_type, status, upload_etag,
+               upload_expires_at, upload_expires_at > now() AS current_upload
+        FROM public.documents WHERE id=$1 AND university_id=coalesce($2, university_id) AND uploaded_by=$3
+          AND deleted_at IS NULL
+    """
+    try:
+        async with require_db_connection(timeout=3) as conn:
+            row = await conn.fetchrow(select, *scope)
+        if row is None:
+            raise HTTPException(404, "Upload not found.")
+        if row["status"] not in {"active", "pending_review"}:
+            raise HTTPException(409, "This upload can no longer be confirmed.")
+        etag = row["upload_etag"]
+        if etag is None:
+            if not row["current_upload"]:
+                raise HTTPException(409, "This upload reservation expired. Start a new upload.")
+            try:
+                etag = await storage_engine.verify_document_upload(
+                    row["storage_key"], row["file_size_bytes"], row["mime_type"]
+                )
+            except ValueError as exc:
+                raise HTTPException(
+                    422, "The uploaded file does not match its size or type."
+                ) from exc
+            if etag is None:
+                raise HTTPException(
+                    409, "The uploaded file has not arrived yet. Retry confirmation."
+                )
+
+        new_job = None
+        async with require_db_connection(timeout=3) as conn, conn.transaction():
+            current = await conn.fetchrow(select + " FOR UPDATE", *scope)
+            if current is None:
+                raise HTTPException(404, "Upload not found.")
+            if current["status"] not in {"active", "pending_review"} or any(
+                current[field] != row[field]
+                for field in ("storage_key", "file_size_bytes", "mime_type")
+            ):
+                raise HTTPException(409, "The upload changed. Retry from the document list.")
+            if current["upload_etag"] is None:
+                if not current["current_upload"]:
+                    raise HTTPException(409, "This upload reservation expired. Start a new upload.")
+                await conn.execute(
+                    "UPDATE public.documents SET upload_etag=$2, updated_at=now() WHERE id=$1",
+                    scope[0],
+                    etag,
+                )
+                if current["status"] == "active":
+                    new_job = await record_job(
+                        document_id, current["storage_key"], "ingest_document_job", connection=conn
+                    )
+            elif current["upload_etag"] != etag:
+                raise HTTPException(409, "The uploaded file changed.")
+            if current["status"] == "pending_review":
+                return ConfirmUploadResponse(
+                    document_id=document_id,
+                    mode="awaiting_approval",
+                    message="Upload verified. Processing will start after approval.",
+                )
+            job_id = new_job or await conn.fetchval(
+                "SELECT id FROM public.background_jobs WHERE document_id=$1 AND job_name='ingest_document_job'",
+                scope[0],
+            )
+        if new_job:
+            await dispatch_ingestion_job(document_id, row["storage_key"], new_job)
+        return ConfirmUploadResponse(
+            document_id=document_id,
+            job_id=str(job_id) if job_id else None,
+            mode="queued",
+            message="Document upload verified. Background processing is scheduled.",
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(503, "Unable to confirm the upload. Retry confirmation.") from exc
 
 
 # ------------------------------------------------------------------------------
@@ -330,37 +356,8 @@ async def download_document_or_artifact(
     ),
     auth_user: UserContext = Depends(get_current_user),  # [CHAT FIX]
 ) -> Response:
-    """Serve generated artifacts only to their verified owner or a super admin. [CHAT FIX]"""
-    _require_artifact_access(key, auth_user)
+    await require_saved_artifact(key, auth_user)
     return await _download_storage_file(key, filename)
-
-
-def _require_artifact_access(key: str, auth_user: UserContext) -> None:
-    """Authorization precedes storage reads, including preview and legacy downloads."""
-    parts = key.split("/")  # [CHAT FIX]
-    if (  # [CHAT FIX]
-        len(parts) != 5  # [CHAT FIX]
-        or parts[0] != "artifacts"  # [CHAT FIX]
-        or ".." in key  # [CHAT FIX]
-        or "\\" in key  # [CHAT FIX]
-        or parts[3] not in {"docs", "pdf", "pptx", "md"}  # [CHAT FIX]
-        or not parts[4]  # [CHAT FIX]
-        or any(  # [CHAT FIX]
-            c  # [CHAT FIX]
-            not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-"  # [CHAT FIX]
-            for c in parts[4]  # [CHAT FIX]
-        )  # [CHAT FIX]
-    ):  # [CHAT FIX]
-        raise HTTPException(status_code=404, detail="File not found.")  # [CHAT FIX]
-    try:  # [CHAT FIX]
-        university_id, owner_id = uuid.UUID(parts[1]), uuid.UUID(parts[2])  # [CHAT FIX]
-    except ValueError as exc:  # [CHAT FIX]
-        raise HTTPException(status_code=404, detail="File not found.") from exc  # [CHAT FIX]
-    is_super_admin = "super_admin" in (set(auth_user.roles) | {auth_user.role})  # [CHAT FIX]
-    if not is_super_admin and (  # [CHAT FIX]
-        owner_id != auth_user.id or university_id != auth_user.university_id  # [CHAT FIX]
-    ):  # [CHAT FIX]
-        raise HTTPException(status_code=404, detail="File not found.")  # [CHAT FIX]
 
 
 @router.get("/artifacts/presentation", response_model=PresentationPreviewResponse)
@@ -369,9 +366,10 @@ async def preview_presentation(
     key: str = Query(min_length=1, max_length=500),
     auth_user: UserContext = Depends(get_current_user),
 ) -> PresentationPreviewResponse:
-    _require_artifact_access(key, auth_user)
-    if not key.endswith(".pptx") or key.split("/")[3] != "pptx":
+    parts = key.split("/")
+    if len(parts) != 5 or parts[3] != "pptx" or not key.endswith(".pptx"):
         raise HTTPException(404, "Presentation not found.")
+    await require_saved_artifact(key, auth_user)
     try:
         preview = await presentation_preview(key)
     except ClientError as exc:
@@ -447,36 +445,24 @@ async def download_library_document(  # [TENANT FIX 2]
 ) -> Response:  # [TENANT FIX 2]
     if not key or ".." in key or key.startswith("/"):  # [TENANT FIX 2]
         raise HTTPException(status_code=404, detail="File not found.")  # [TENANT FIX 2]
-    document: asyncpg.Record | None = None  # [TENANT FIX 2]
-    try:  # [TENANT FIX 2]
-        async with get_db_connection() as conn:  # [TENANT FIX 2]
-            if conn is not None:  # [TENANT FIX 2]
-                document = await conn.fetchrow(  # [TENANT FIX 2]
-                    "SELECT university_id, status, deleted_at FROM public.documents "  # [TENANT FIX 2]
-                    "WHERE storage_key = $1 OR converted_key = $1 LIMIT 1;",  # [TENANT FIX 2]
-                    key,  # [TENANT FIX 2]
-                )  # [TENANT FIX 2]
-    except Exception as exc:  # [TENANT FIX 2]
-        raise HTTPException(status_code=404, detail="File not found.") from exc  # [TENANT FIX 2]
-    if document is None or document["deleted_at"] is not None:  # [TENANT FIX 2]
-        raise HTTPException(status_code=404, detail="File not found.")  # [TENANT FIX 2]
-    roles = set(current_user.roles) | {current_user.role}  # [TENANT FIX 2]
-    is_super_admin = "super_admin" in roles  # [TENANT FIX 2]
-    if not is_super_admin and (  # [TENANT FIX 2]
-        current_user.university_id is None  # [TENANT FIX 2]
-        or document["university_id"] != current_user.university_id  # [TENANT FIX 2]
-    ):  # [TENANT FIX 2]
-        raise HTTPException(status_code=404, detail="File not found.")  # [TENANT FIX 2]
-    is_tenant_admin = bool(roles & {"university_admin", "admin"})  # [TENANT FIX 2]
-    if document["status"] != "active" and not (is_super_admin or is_tenant_admin):  # [TENANT FIX 2]
-        raise HTTPException(status_code=404, detail="File not found.")  # [TENANT FIX 2]
-    try:  # [TENANT FIX 2]
-        return await _download_storage_file(  # [CHAT FIX]
-            key=key,  # [TENANT FIX 2]
-            filename=filename,  # [TENANT FIX 2]
-        )  # [TENANT FIX 2]
-    except HTTPException as exc:  # [TENANT FIX 2]
-        raise HTTPException(status_code=404, detail="File not found.") from exc  # [TENANT FIX 2]
+    roles = set(current_user.roles) | {current_user.role}
+    is_super_admin = "super_admin" in roles
+    university = None if is_super_admin else current_user.university_id
+    if university is None and not is_super_admin:
+        raise HTTPException(404, "File not found.")
+    async with get_db_connection() as conn:
+        if conn is None:
+            raise HTTPException(503, "Document access is temporarily unavailable.")
+        found = await conn.fetchval(
+            f"SELECT id FROM public.documents WHERE {document_scope_sql('coalesce($1, university_id)')} "
+            "AND (storage_key=$3 OR converted_key=$3)",
+            university,
+            document_viewer(current_user),
+            key,
+        )
+    if found is None:
+        raise HTTPException(404, "File not found.")
+    return await _download_storage_file(key, filename)
 
 
 # ------------------------------------------------------------------------------
@@ -647,29 +633,34 @@ async def update_document_metadata(
     query = f"""
         UPDATE public.documents
         SET {", ".join(updates)}
-        WHERE id = $1 AND deleted_at IS NULL
-          AND ($2::uuid IS NULL OR university_id = $2) -- [CHAT FIX 2]
-        RETURNING id, storage_key, embedding_status; -- [CHAT FIX 2]
+        WHERE id = $1 AND deleted_at IS NULL AND {FINALIZED_DOCUMENT}
+          AND ($2::uuid IS NULL OR university_id = $2)
+        RETURNING id, storage_key, embedding_status, upload_etag; -- [CHAT FIX 2]
     """
 
+    new_job = None
     try:
-        async with require_db_connection(timeout=3) as conn:
+        async with require_db_connection(timeout=3) as conn, conn.transaction():
             res = await conn.fetchrow(query, uuid.UUID(document_id), *values)
-        if not res:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Document '{document_id}' not found.",
-            )
+            if not res:
+                raise HTTPException(404, "Document not found.")
+            if (
+                payload.status == "active"
+                and res["embedding_status"] == "pending"
+                and res.get("upload_etag")
+            ):
+                new_job = await record_job(
+                    document_id, res["storage_key"], "ingest_document_job", connection=conn
+                )
     except HTTPException:
         raise
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Database update error: {e!s}",
-        )
+    except Exception as exc:
+        raise HTTPException(503, "Document update is temporarily unavailable.") from exc
 
-    # [CHAT FIX 2] Approval may precede upload completion; confirmation queues it later.
-    if payload.status == "active" and res.get("embedding_status") == "pending":
+    if new_job:
+        await dispatch_ingestion_job(document_id, res["storage_key"], new_job)
+    elif payload.status == "active" and res.get("embedding_status") == "pending":
+        # Existing documents predating upload verification keep the legacy storage check.
         try:  # [CHAT FIX 2] A missing upload may wait; a storage outage must be reported.
             stored_size = await storage_engine.get_object_size(res["storage_key"])
         except Exception as exc:
@@ -780,57 +771,13 @@ async def get_document_segments(
 )
 async def get_document_pdf_stream_url(
     document_id: str,
+    response: Response,
     auth_user: UserContext = Depends(get_current_user),  # [TENANT FIX]
     _document_scope: str = Depends(require_scoped_document),  # [TENANT FIX]
 ) -> PdfUrlResponse:
-    storage_key = None
-    if settings.DATABASE_URL:
-        try:
-            async with require_db_connection(timeout=3) as conn:
-                row = await conn.fetchrow(  # [OFFICE PDF FIX]
-                    "SELECT storage_key, converted_key FROM public.documents WHERE id = $1 AND deleted_at IS NULL;",  # [OFFICE PDF FIX]
-                    uuid.UUID(document_id),  # [OFFICE PDF FIX]
-                )  # [OFFICE PDF FIX]
-            if row:  # [OFFICE PDF FIX]
-                storage_key = row["converted_key"] or row["storage_key"]  # [OFFICE PDF FIX]
-        except Exception:
-            pass
+    from app.routers.library_catalog import catalog_pdf
 
-    if not storage_key:
-        if not settings.local_dev_enabled:  # [CHAT FIX 2]
-            raise HTTPException(  # [CHAT FIX 2]
-                status_code=503,  # [CHAT FIX 2]
-                detail="Document storage is unavailable.",  # [CHAT FIX 2]
-            )  # [CHAT FIX 2]
-        storage_key = (
-            f"universities/{DEFAULT_UNIVERSITY_ID}/courses/general/original/{document_id}.pdf"
-        )
-
-    if storage_engine.is_configured:
-        try:
-            url = await storage_engine.generate_presigned_get_url(storage_key, expires_in=900)
-            if not url:  # [CHAT FIX 2]
-                raise OSError("Storage returned no download link.")  # [CHAT FIX 2]
-        except Exception as exc:  # [CHAT FIX 2]
-            if not settings.local_dev_enabled:  # [CHAT FIX 2]
-                raise HTTPException(  # [CHAT FIX 2]
-                    status_code=503,  # [CHAT FIX 2]
-                    detail="Document storage is unavailable.",  # [CHAT FIX 2]
-                ) from exc  # [CHAT FIX 2]
-            url = f"https://cdn.pansgpt.com/{storage_key}?sig=mock_token"
-    else:
-        if not settings.local_dev_enabled:  # [CHAT FIX 2]
-            raise HTTPException(  # [CHAT FIX 2]
-                status_code=503,  # [CHAT FIX 2]
-                detail="Document storage is unavailable.",  # [CHAT FIX 2]
-            )  # [CHAT FIX 2]
-        url = f"https://cdn.pansgpt.com/{storage_key}?sig=mock_dev_token"
-
-    return PdfUrlResponse(
-        document_id=document_id,
-        presigned_url=url,
-        expires_in_seconds=900,
-    )
+    return await catalog_pdf(uuid.UUID(document_id), response, auth_user)
 
 
 # ------------------------------------------------------------------------------
@@ -845,28 +792,21 @@ async def list_documents(
     course_code: str | None = Query(None, description="Optional course code filter (e.g. PCL 401)"),
     auth_user: UserContext = Depends(get_current_user),  # [TENANT FIX]
 ) -> list[DocumentDetailResponse]:
-    target_uni = str(require_university(auth_user))  # [TENANT FIX]
+    target_uni = require_university(auth_user)  # [TENANT FIX]
     results: list[DocumentDetailResponse] = []
     if settings.DATABASE_URL:
         try:
-            query = """
+            query = f"""
                 SELECT id, university_id, title, course_code, course_title,
                        topic, lecturer_name, storage_key, page_count, file_size_bytes,
                        mime_type, status, embedding_status, embedding_progress,
                        total_chunks, target_levels, academic_session, semester,
                        created_at::text
-                FROM public.documents
-                WHERE university_id = $1 AND deleted_at IS NULL
+                FROM public.documents WHERE {DOCUMENT_SCOPE}
             """
-            params = [uuid.UUID(target_uni)]
-            if not (set(auth_user.roles) | {auth_user.role}) & {  # [PRELAUNCH FIX]
-                "lecturer",  # [PRELAUNCH FIX]
-                "university_admin",  # [PRELAUNCH FIX]
-                "super_admin",  # [PRELAUNCH FIX]
-            }:  # [PRELAUNCH FIX]
-                query += " AND status = 'active'"  # [PRELAUNCH FIX]
+            params = [target_uni, document_viewer(auth_user)]
             if course_code:
-                query += " AND course_code = $2"
+                query += " AND course_code = $3"
                 params.append(course_code.upper().strip())
             query += " ORDER BY created_at DESC LIMIT 50;"
 

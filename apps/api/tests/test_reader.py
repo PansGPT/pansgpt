@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi.testclient import TestClient
 
+from app.core.authorization import document_viewer
 from app.core.dependencies import UserContext, get_current_user
 from app.engines.tools import tool_engine
 from app.main import app
@@ -76,7 +77,7 @@ def document() -> dict[str, object]:
 
 
 def test_reader_restores_owned_page_but_always_starts_an_empty_chat(reader_store):
-    _, conn = reader_store
+    user, conn = reader_store
     conn.fetchrow.return_value = document()
     conn.fetchval.return_value = SESSION
     response = TestClient(app).get(f"/api/v1/library/catalog/{DOC}/reader")
@@ -85,13 +86,13 @@ def test_reader_restores_owned_page_but_always_starts_an_empty_chat(reader_store
     assert response.headers["cache-control"] == "private, no-store"
     query, *values = conn.fetchrow.call_args.args
     assert "p.user_id=$4" in query and "university_id = $1" in query
-    assert "deleted_at IS NULL" in query and "status = 'active' OR $2" in query
-    assert values == [UNI, False, uuid.UUID(DOC), OWNER]
+    assert "deleted_at IS NULL" in query and "status = 'active'" in query
+    assert values == [UNI, document_viewer(user), uuid.UUID(DOC), OWNER]
     conn.fetchval.assert_not_awaited()
 
 
 def test_reader_history_is_document_owner_scoped_and_paginated(reader_store):
-    _, conn = reader_store
+    user, conn = reader_store
     conn.fetchval.return_value = uuid.UUID(DOC)
     item = {
         "id": SESSION,
@@ -115,7 +116,7 @@ def test_reader_history_is_document_owner_scoped_and_paginated(reader_store):
     assert response.headers["cache-control"] == "private, no-store"
     sql, *values = conn.fetchval.call_args.args
     assert "university_id = $1" in sql and "deleted_at IS NULL" in sql
-    assert values == [UNI, False, uuid.UUID(DOC)]
+    assert values == [UNI, document_viewer(user), uuid.UUID(DOC)]
     sql, *values = conn.fetch.call_args.args
     assert "user_id=$1 AND document_id=$2" in sql
     assert "deleted_at IS NULL AND archived_at IS NULL" in sql
@@ -124,7 +125,7 @@ def test_reader_history_is_document_owner_scoped_and_paginated(reader_store):
 
 
 def test_reader_history_foreign_document_never_loads_sessions(reader_store):
-    _, conn = reader_store
+    user, conn = reader_store
     response = TestClient(app).get(f"/api/v1/library/catalog/{DOC}/conversations")
     assert response.status_code == 404
     conn.fetch.assert_not_awaited()
@@ -133,7 +134,7 @@ def test_reader_history_foreign_document_never_loads_sessions(reader_store):
 def test_reader_history_search_is_document_scoped_and_reads_only_visible_message_content(
     reader_store,
 ):
-    _, conn = reader_store
+    user, conn = reader_store
     conn.fetchval.return_value = uuid.UUID(DOC)
     response = TestClient(app).get(f"/api/v1/library/catalog/{DOC}/conversations?q=Synthetic")
     assert response.status_code == 200
@@ -146,7 +147,7 @@ def test_reader_history_search_is_document_scoped_and_reads_only_visible_message
 
 @pytest.mark.parametrize("query", ["x", " ", "x" * 201])
 def test_reader_history_search_rejects_invalid_queries(reader_store, query):
-    _, conn = reader_store
+    user, conn = reader_store
     response = TestClient(app).get(
         f"/api/v1/library/catalog/{DOC}/conversations", params={"q": query}
     )
@@ -156,7 +157,7 @@ def test_reader_history_search_rejects_invalid_queries(reader_store, query):
 
 @pytest.mark.parametrize("query", ["limit=0", "limit=101", "offset=-1", "offset=100001"])
 def test_reader_history_rejects_unbounded_pagination(reader_store, query):
-    _, conn = reader_store
+    user, conn = reader_store
     assert (
         TestClient(app).get(f"/api/v1/library/catalog/{DOC}/conversations?{query}").status_code
         == 422
@@ -165,7 +166,7 @@ def test_reader_history_rejects_unbounded_pagination(reader_store, query):
 
 
 def test_reader_history_outage_is_not_a_fake_empty_list(reader_store):
-    _, conn = reader_store
+    user, conn = reader_store
     conn.fetchval.side_effect = OSError("private connection details")
     response = TestClient(app).get(f"/api/v1/library/catalog/{DOC}/conversations")
     assert response.status_code == 503
@@ -174,14 +175,14 @@ def test_reader_history_outage_is_not_a_fake_empty_list(reader_store):
 
 @pytest.mark.parametrize("path", ["reader", "highlights"])
 def test_foreign_deleted_or_inaccessible_document_is_not_empty_success(reader_store, path):
-    _, conn = reader_store
+    user, conn = reader_store
     response = TestClient(app).get(f"/api/v1/library/catalog/{DOC}/{path}")
     assert response.status_code == 404
     conn.fetch.assert_not_awaited()
 
 
 def test_progress_upsert_validates_page_in_the_authorized_document(reader_store):
-    _, conn = reader_store
+    user, conn = reader_store
     conn.fetchrow.return_value = {
         "document_id": DOC,
         "last_opened_at": "2026-11-11T00:00:00Z",
@@ -193,7 +194,7 @@ def test_progress_upsert_validates_page_in_the_authorized_document(reader_store)
     sql, *values = conn.fetchrow.call_args.args
     assert "university_id = $1" in sql and "$5<=GREATEST(page_count,1)" in sql
     assert "last_page_read=EXCLUDED.last_page_read" in sql
-    assert values == [UNI, False, uuid.UUID(DOC), OWNER, 3]
+    assert values == [UNI, document_viewer(user), uuid.UUID(DOC), OWNER, 3]
 
 
 @pytest.mark.parametrize(
@@ -208,7 +209,7 @@ def test_progress_upsert_validates_page_in_the_authorized_document(reader_store)
     ],
 )
 def test_invalid_progress_never_reaches_storage(reader_store, payload):
-    _, conn = reader_store
+    user, conn = reader_store
     assert (
         TestClient(app).patch(f"/api/v1/library/catalog/{DOC}/progress", json=payload).status_code
         == 422
@@ -218,7 +219,7 @@ def test_invalid_progress_never_reaches_storage(reader_store, payload):
 
 @pytest.mark.parametrize("exists,status", [(None, 404), (12, 422)])
 def test_out_of_range_progress_distinguishes_missing_document(reader_store, exists, status):
-    _, conn = reader_store
+    user, conn = reader_store
     conn.fetchval.return_value = exists
     assert (
         TestClient(app)
@@ -229,7 +230,7 @@ def test_out_of_range_progress_distinguishes_missing_document(reader_store, exis
 
 
 def test_highlight_creation_preserves_fractional_geometry_and_derives_owner(reader_store):
-    _, conn = reader_store
+    user, conn = reader_store
     row = {**REQUEST, "id": HIGHLIGHT, "document_id": DOC, "created_at": "2026-11-11T00:00:00Z"}
     conn.fetchrow.return_value = {**row, "rects": json.dumps([RECT])}
     response = TestClient(app).post(f"/api/v1/library/catalog/{DOC}/highlights", json=REQUEST)
@@ -237,7 +238,7 @@ def test_highlight_creation_preserves_fractional_geometry_and_derives_owner(read
     assert response.json() == row
     sql, *values = conn.fetchrow.call_args.args
     assert "$5<=GREATEST(page_count,1)" in sql and "university_id = $1" in sql
-    assert values[:5] == [UNI, False, uuid.UUID(DOC), OWNER, 2]
+    assert values[:5] == [UNI, document_viewer(user), uuid.UUID(DOC), OWNER, 2]
     assert json.loads(values[-1]) == [RECT]
 
 
@@ -259,7 +260,7 @@ def test_highlight_creation_preserves_fractional_geometry_and_derives_owner(read
     ],
 )
 def test_invalid_highlights_never_reach_storage(reader_store, change):
-    _, conn = reader_store
+    user, conn = reader_store
     response = TestClient(app).post(
         f"/api/v1/library/catalog/{DOC}/highlights", json={**REQUEST, **change}
     )
@@ -268,7 +269,7 @@ def test_invalid_highlights_never_reach_storage(reader_store, change):
 
 
 def test_highlight_pagination_is_owner_and_university_scoped(reader_store):
-    _, conn = reader_store
+    user, conn = reader_store
     conn.fetchval.return_value = uuid.UUID(DOC)
     item = {**REQUEST, "id": HIGHLIGHT, "document_id": DOC, "created_at": "2026-11-11T00:00:00Z"}
     conn.fetch.return_value = [item, item]
@@ -276,18 +277,18 @@ def test_highlight_pagination_is_owner_and_university_scoped(reader_store):
     assert response.status_code == 200, response.text
     assert response.json() == {"items": [item], "next_offset": 4}
     sql, *values = conn.fetch.call_args.args
-    assert "user_id=$1 AND document_id=$2" in sql and "university_id=$3" in sql
-    assert values == [OWNER, uuid.UUID(DOC), UNI, False, 2, 3]
+    assert "user_id=$1 AND document_id=$2" in sql and "university_id = $3" in sql
+    assert values == [OWNER, uuid.UUID(DOC), UNI, document_viewer(user), 2, 3]
 
 
 def test_highlight_deletion_is_never_by_identifier_alone(reader_store):
-    _, conn = reader_store
+    user, conn = reader_store
     conn.fetchval.return_value = uuid.UUID(HIGHLIGHT)
     response = TestClient(app).delete(f"/api/v1/library/catalog/{DOC}/highlights/{HIGHLIGHT}")
     assert response.status_code == 204
     sql, *values = conn.fetchval.call_args.args
-    assert "document_id=$2 AND user_id=$3" in sql and "university_id=$4" in sql
-    assert values == [uuid.UUID(HIGHLIGHT), uuid.UUID(DOC), OWNER, UNI, False]
+    assert "document_id=$2 AND user_id=$3" in sql and "university_id = $4" in sql
+    assert values == [uuid.UUID(HIGHLIGHT), uuid.UUID(DOC), OWNER, UNI, document_viewer(user)]
     conn.fetchval.return_value = None
     assert (
         TestClient(app).delete(f"/api/v1/library/catalog/{DOC}/highlights/{HIGHLIGHT}").status_code
@@ -296,7 +297,7 @@ def test_highlight_deletion_is_never_by_identifier_alone(reader_store):
 
 
 def test_reader_outage_does_not_expose_storage_details(reader_store):
-    _, conn = reader_store
+    user, conn = reader_store
     conn.fetchrow.side_effect = OSError("private connection string")
     response = TestClient(app).get(f"/api/v1/library/catalog/{DOC}/reader")
     assert response.status_code == 503

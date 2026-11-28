@@ -11,6 +11,7 @@ from botocore.exceptions import ClientError
 from fastapi.testclient import TestClient
 from starlette.requests import ClientDisconnect
 
+from app.core.authorization import document_viewer
 from app.core.dependencies import UserContext, get_current_user
 from app.main import app
 from app.routers import reader as api
@@ -102,11 +103,9 @@ def test_pdf_bytes_are_authorized_ranged_and_streamed_with_cleanup(
     assert "Content-Range" in response.headers["access-control-expose-headers"]
     sql, *values = conn.fetchrow.call_args.args
     assert (
-        "university_id = $1" in sql
-        and "deleted_at IS NULL" in sql
-        and "status = 'active' OR $2" in sql
+        "university_id = $1" in sql and "deleted_at IS NULL" in sql and "status = 'active'" in sql
     )
-    assert values == [UNI, False, uuid.UUID(DOC)]
+    assert values == [UNI, document_viewer(USER), uuid.UUID(DOC)]
     call = client.get_object.call_args.kwargs
     assert call["Key"] == "converted.pdf"
     if selected:

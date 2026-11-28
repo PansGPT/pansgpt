@@ -75,6 +75,7 @@ async def test_unpooled_connection_has_bounded_handshake_and_query_timeouts(monk
 
 async def test_failed_library_query_releases_pool_connection(client, tenant_state, monkeypatch):
     connection = AsyncMock()
+    monkeypatch.setattr("app.routers.library.require_db_connection", database.require_db_connection)
     connection.fetch.side_effect = asyncpg.ConnectionDoesNotExistError()
     pool = MagicMock(spec=asyncpg.Pool)
     pool.acquire = AsyncMock(return_value=connection)

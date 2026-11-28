@@ -221,13 +221,13 @@ export function createGovernanceApi(token: string): GovernanceAdapter {
         throw new GovernanceError("A secure upload URL was not available. Please retry.", 502);
       const put = await fetch(target, {
         method: "PUT",
-        headers: { "Content-Type": type },
+        headers: { "If-None-Match": "*", "Content-Type": type },
         body: file,
         signal,
         credentials: "omit",
         redirect: "error",
       });
-      if (!put.ok)
+      if (!put.ok && put.status !== 412)
         throw new GovernanceError("The file could not be uploaded. Please retry.", put.status);
       await request(
         `uploads/${upload.document_id}/confirm`,

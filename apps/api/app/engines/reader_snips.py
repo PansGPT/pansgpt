@@ -12,11 +12,32 @@ from pathlib import Path
 from fastapi import HTTPException
 from pydantic import ValidationError
 
+from app.core.authorization import check_document_scope
 from app.core.database import get_db_connection
 from app.core.dependencies import UserContext
 from app.models.reader import ReaderSnipOrigin, ReaderSnipRequest
 
 _slots = asyncio.Semaphore(2)
+
+
+async def require_attachment_source(attachment: Mapping[str, object], user: UserContext) -> None:
+    """Recheck a study document or server-authored snip before serving its bytes."""
+    sources = set()
+    if attachment.get("document_id") is not None:
+        sources.add(str(attachment["document_id"]))
+    raw = attachment.get("extracted_text")
+    if attachment.get("content_type") == "image/png" and isinstance(raw, str):
+        try:
+            marker = json.loads(raw)
+        except ValueError:
+            marker = None
+        if isinstance(marker, dict) and marker.get("source") == "reader_snip_v1":
+            try:
+                sources.add(ReaderSnipOrigin.model_validate(marker).document_id)
+            except ValidationError as exc:
+                raise HTTPException(404, "File not found.") from exc
+    for source in sources:
+        await check_document_scope(source, user, active_only=True)
 
 
 def validate_snip_origins(attachments: Sequence[Mapping[str, object]], document_id: str) -> None:

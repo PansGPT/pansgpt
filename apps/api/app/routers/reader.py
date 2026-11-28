@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from fastapi.responses import StreamingResponse
 from starlette.types import Receive, Scope, Send
 
-from app.core.authorization import require_university
+from app.core.authorization import document_scope_sql, document_viewer, require_university
 from app.core.config import settings
 from app.core.database import get_db_connection
 from app.core.dependencies import UserContext, get_current_user
@@ -28,7 +28,7 @@ from app.models.reader import (
     ReaderProgressRequest,
     ReaderResponse,
 )
-from app.routers.library_catalog import FIELDS, SCOPE, can_review
+from app.routers.library_catalog import FIELDS, SCOPE
 
 router = APIRouter(prefix="/catalog")
 logger = logging.getLogger(__name__)
@@ -91,7 +91,7 @@ async def document_conversations(
             accessible = await conn.fetchval(
                 f"SELECT id FROM public.documents WHERE {SCOPE} AND id=$3",
                 university,
-                can_review(user),
+                document_viewer(user),
                 document_id,
             )
             if accessible is None:
@@ -147,7 +147,7 @@ async def pdf_bytes(
                 "SELECT storage_key, converted_key, mime_type FROM public.documents "
                 f"WHERE {SCOPE} AND id=$3",
                 university,
-                can_review(user),
+                document_viewer(user),
                 document_id,
             )
         if row is None:
@@ -243,7 +243,7 @@ async def reader(
                     "ON p.document_id=d.id AND p.user_id=$4) AS library "
                     f"WHERE {SCOPE} AND id=$3",
                     university,
-                    can_review(user),
+                    document_viewer(user),
                     document_id,
                     user.id,
                 )
@@ -278,7 +278,7 @@ async def save_progress(
                 "total_pages=EXCLUDED.total_pages, updated_at=now() "
                 "RETURNING document_id::text, updated_at::text AS last_opened_at, last_page_read, total_pages",
                 university,
-                can_review(user),
+                document_viewer(user),
                 document_id,
                 user.id,
                 payload.page,
@@ -287,7 +287,7 @@ async def save_progress(
                 exists = await conn.fetchval(
                     f"SELECT page_count FROM public.documents WHERE {SCOPE} AND id=$3",
                     university,
-                    can_review(user),
+                    document_viewer(user),
                     document_id,
                 )
                 if exists is None:
@@ -318,7 +318,7 @@ async def list_highlights(
             doc = await conn.fetchval(
                 f"SELECT id FROM public.documents WHERE {SCOPE} AND id=$3",
                 university,
-                can_review(user),
+                document_viewer(user),
                 document_id,
             )
             if doc is None:
@@ -326,12 +326,12 @@ async def list_highlights(
             rows = await conn.fetch(
                 f"SELECT {HIGHLIGHT_FIELDS} FROM public.document_highlights "
                 "WHERE user_id=$1 AND document_id=$2 AND EXISTS "
-                "(SELECT 1 FROM public.documents WHERE id=$2 AND university_id=$3 AND deleted_at IS NULL "
-                "AND (status='active' OR $4)) ORDER BY page_number,created_at,id LIMIT $5 OFFSET $6",
+                f"(SELECT 1 FROM public.documents WHERE id=$2 AND {document_scope_sql('$3', '$4')}) "
+                "ORDER BY page_number,created_at,id LIMIT $5 OFFSET $6",
                 user.id,
                 document_id,
                 university,
-                can_review(user),
+                document_viewer(user),
                 limit + 1,
                 offset,
             )
@@ -364,7 +364,7 @@ async def create_highlight(
                 "SELECT $4,id,$5,$6,$7,$8::jsonb FROM public.documents "
                 f"WHERE {SCOPE} AND id=$3 AND $5<=GREATEST(page_count,1) RETURNING {HIGHLIGHT_FIELDS}",
                 university,
-                can_review(user),
+                document_viewer(user),
                 document_id,
                 user.id,
                 payload.page_number,
@@ -376,7 +376,7 @@ async def create_highlight(
                 exists = await conn.fetchval(
                     f"SELECT id FROM public.documents WHERE {SCOPE} AND id=$3",
                     university,
-                    can_review(user),
+                    document_viewer(user),
                     document_id,
                 )
                 if exists is None:
@@ -404,13 +404,13 @@ async def delete_highlight(
                 raise HTTPException(503, "Your highlight could not be removed.")
             deleted = await conn.fetchval(
                 "DELETE FROM public.document_highlights WHERE id=$1 AND document_id=$2 AND user_id=$3 "
-                "AND EXISTS(SELECT 1 FROM public.documents WHERE id=$2 AND university_id=$4 "
-                "AND deleted_at IS NULL AND (status='active' OR $5)) RETURNING id",
+                f"AND EXISTS(SELECT 1 FROM public.documents WHERE id=$2 AND {document_scope_sql('$4', '$5')}) "
+                "RETURNING id",
                 highlight_id,
                 document_id,
                 user.id,
                 university,
-                can_review(user),
+                document_viewer(user),
             )
             if deleted is None:
                 raise HTTPException(404, "Highlight not found.")

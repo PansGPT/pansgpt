@@ -958,6 +958,8 @@ async def mutate_material(
             raise HTTPException(409, "The replacement must be your own pending submission.")
         return
     if command.action in {"approve", "retry"}:
+        if row.get("upload_expires_at") is not None and row.get("upload_etag") is None:
+            raise HTTPException(409, "Verify the document upload before publishing or retrying.")
         # Durable outbox is committed with approval. Existing worker retries delivery.
         from app.engines.job_outbox import record_job
 

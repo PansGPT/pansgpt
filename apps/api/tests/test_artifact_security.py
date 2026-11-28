@@ -41,7 +41,8 @@ def test_artifact_creation_requires_tenant_and_owner(  # [CHAT FIX]
         (f"artifacts/{UNI}/{OWNER}/pdf/../document.pdf", "student", 404),  # [CHAT FIX]
         (f"artifacts/{UNI}/{OTHER}/pdf/file.pdf", "student", 404),  # [CHAT FIX]
         (f"artifacts/{UNI}/{OWNER}/pdf/file.pdf", "student", 200),  # [CHAT FIX]
-        (f"artifacts/{UNI}/{OTHER}/pdf/file.pdf", "super_admin", 200),  # [CHAT FIX]
+        (f"artifacts/{UNI}/{OTHER}/pdf/file.pdf", "super_admin", 404),
+        (f"artifacts/{UNI}/{OWNER}/pdf/unknown.pdf", "student", 404),  # [CHAT FIX]
     ],  # [CHAT FIX]
 )  # [CHAT FIX]
 def test_artifact_download_scope(  # [CHAT FIX]
@@ -50,9 +51,13 @@ def test_artifact_download_scope(  # [CHAT FIX]
     key: str,  # [CHAT FIX]
     role: str,  # [CHAT FIX]
     expected: int,  # [CHAT FIX]
+    saved_artifact_reference,
 ) -> None:  # [CHAT FIX]
     authenticated_student["role"] = role  # [CHAT FIX]
     authenticated_student["roles"] = [role]  # [CHAT FIX]
+    saved_artifact_reference[authenticated_student.id, f"artifacts/{UNI}/{OWNER}/pdf/file.pdf"] = [
+        {"document_id": None, "deleted_at": None, "citations": [], "artifact": {}},
+    ]
     download = AsyncMock(return_value=b"offline artifact")  # [CHAT FIX]
     monkeypatch.setattr(library.storage_engine, "download_bytes", download)  # [CHAT FIX]
     response = TestClient(app).get(  # [CHAT FIX]

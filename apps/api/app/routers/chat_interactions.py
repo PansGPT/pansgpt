@@ -8,7 +8,12 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
 from PIL import Image
 
-from app.core.authorization import check_document_scope, require_owned_session, require_university
+from app.core.authorization import (
+    check_document_scope,
+    document_viewer,
+    require_owned_session,
+    require_university,
+)
 from app.core.chat_limits import admit_chat_action
 from app.core.config import settings
 from app.core.database import get_db_connection
@@ -18,13 +23,14 @@ from app.core.rate_limit import limiter
 from app.engines.chat_document_worker import DOCX, PPTX
 from app.engines.chat_document_worker import extract_document as extract_document
 from app.engines.chat_documents import document_text
-from app.engines.chat_images import image_bytes, image_pixels, owned_image
+from app.engines.chat_images import image_bytes, image_pixels, owned_attachment_key, owned_image
 from app.engines.chat_interactions import active_path, identifier, select_path
-from app.engines.reader_snips import document_snip
+from app.engines.reader_snips import document_snip, require_attachment_source
 from app.engines.storage import storage_engine
+from app.engines.storage_retention import schedule_uncommitted_object_cleanup
 from app.models.chat import ChatAttachmentResponse, ChatBranchRequest, ChatFeedbackRequest
 from app.models.reader import ReaderSnipOrigin, ReaderSnipRequest
-from app.routers.library_catalog import SCOPE, can_review
+from app.routers.library_catalog import SCOPE
 
 router = APIRouter(prefix="/ai/chat", tags=["Chat interactions"])
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
@@ -187,9 +193,9 @@ async def save_attachment(
 ) -> ChatAttachmentResponse:
     await require_owned_session(session_id, user)
     attachment_id = str(uuid7())
-    key = f"chat/{user.university_id}/{user.id}/{session_id}/{attachment_id}"
-    uploaded = False
+    key = f"chat/{user.university_id}/{user.id}/{identifier(session_id)}/{attachment_id}"
     try:
+        await schedule_uncommitted_object_cleanup(key)
         async with get_db_connection() as conn:
             if conn is None:
                 raise HTTPException(503, "Attachment storage is unavailable.")
@@ -205,7 +211,6 @@ async def save_attachment(
                 if count >= 30:
                     raise HTTPException(429, "Attachment limit reached. Try again in an hour.")
                 await storage_engine.upload_bytes(key, data, content_type)
-                uploaded = True
                 await conn.execute(
                     """INSERT INTO public.chat_attachments(id,session_id,user_id,object_key,filename,content_type,byte_size,extracted_text)
                     VALUES($1,$2,$3,$4,$5,$6,$7,$8)""",
@@ -218,10 +223,13 @@ async def save_attachment(
                     len(data),
                     text,
                 )
-    except BaseException:
-        if uploaded:
-            await asyncio.shield(storage_engine.delete_object(key))
+                await conn.execute(
+                    "DELETE FROM public.storage_cleanup_jobs WHERE object_key=$1", key
+                )
+    except HTTPException:
         raise
+    except Exception as exc:
+        raise HTTPException(503, "Attachment storage is unavailable.") from exc
     return ChatAttachmentResponse(
         id=attachment_id, name=filename, content_type=content_type, size=len(data)
     )
@@ -248,7 +256,7 @@ async def create_document_snip(
             "SELECT storage_key,converted_key,mime_type,page_count FROM public.documents "
             f"WHERE {SCOPE} AND id=$3",
             university,
-            can_review(user),
+            document_viewer(user, active_only=True),
             identifier(payload.document_id),
         )
         used = await conn.fetchval(
@@ -292,13 +300,20 @@ async def attachment_preview(
     size: Literal["thumbnail", "large"] = "thumbnail",
     user: UserContext = Depends(get_current_user),
 ) -> Response:
-    require_university(user)
     try:
         async with asyncio.timeout(15):
             attachment = await owned_image(
-                attachment_id, session_id, str(user.id), str(user.university_id)
+                attachment_id,
+                session_id,
+                str(user.id),
+                str(user.university_id) if user.university_id else None,
             )
-            data = await image_bytes(attachment, session_id, str(user.id), str(user.university_id))
+            data = await image_bytes(
+                attachment,
+                session_id,
+                str(user.id),
+                str(user.university_id) if user.university_id else None,
+            )
             preview = await asyncio.to_thread(
                 image_pixels, data, preview=True, expanded=size == "large"
             )
@@ -325,26 +340,27 @@ async def download_attachment(
     attachment_id: str,
     user: UserContext = Depends(get_current_user),
 ) -> Response:
-    require_university(user)
-    await require_owned_session(session_id, user)
     try:
         async with asyncio.timeout(20):
             async with get_db_connection() as conn:
                 if conn is None:
                     raise HTTPException(503, "File download is unavailable. Please retry.")
                 row = await conn.fetchrow(
-                    """SELECT id,object_key,filename,byte_size FROM public.chat_attachments
-                       WHERE id=$1 AND session_id=$2 AND user_id=$3""",
+                    """SELECT a.id,a.object_key,a.filename,a.byte_size,a.content_type,
+                         a.extracted_text,s.document_id FROM public.chat_attachments a
+                       JOIN public.chat_sessions s ON s.id=a.session_id AND s.user_id=a.user_id
+                       WHERE a.id=$1 AND a.session_id=$2 AND a.user_id=$3 AND s.deleted_at IS NULL""",
                     identifier(attachment_id),
                     identifier(session_id),
                     user.id,
                 )
             if row is None:
                 raise HTTPException(404, "File not found.")
-            expected = f"chat/{user.university_id}/{user.id}/{identifier(session_id)}/{identifier(attachment_id)}"
-            if row["object_key"] != expected or not 0 < row["byte_size"] <= MAX_UPLOAD_BYTES:
+            key = owned_attachment_key(row, session_id, str(user.id))
+            await require_attachment_source(row, user)
+            if not 0 < row["byte_size"] <= MAX_UPLOAD_BYTES:
                 raise HTTPException(404, "File not found.")
-            data = await storage_engine.download_bytes(expected, max_bytes=MAX_UPLOAD_BYTES)
+            data = await storage_engine.download_bytes(key, max_bytes=MAX_UPLOAD_BYTES)
             if len(data) != row["byte_size"]:
                 raise ValueError("Stored file size mismatch")
     except HTTPException:
@@ -368,14 +384,14 @@ async def remove_attachment(
     attachment_id: str,
     user: UserContext = Depends(get_current_user),
 ) -> None:
-    require_university(user)
-    await require_owned_session(session_id, user)
     async with get_db_connection() as conn:
         if conn is None:
             raise HTTPException(503, "Attachment storage is unavailable.")
         row = await conn.fetchrow(
             """DELETE FROM public.chat_attachments WHERE id=$1 AND session_id=$2 AND user_id=$3
-            AND message_id IS NULL RETURNING id""",
+            AND message_id IS NULL AND EXISTS (
+              SELECT 1 FROM public.chat_sessions WHERE id=$2 AND user_id=$3 AND deleted_at IS NULL
+            ) RETURNING id""",
             identifier(attachment_id),
             identifier(session_id),
             user.id,

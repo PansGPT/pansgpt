@@ -55,6 +55,7 @@ async def test_artifact_storage_failure_cannot_create_fake_links(  # [CHAT FIX 2
         "is_configured",  # [CHAT FIX 2]
         property(lambda _: configured),  # [CHAT FIX 2]
     )  # [CHAT FIX 2]
+    monkeypatch.setattr("app.engines.skills.schedule_uncommitted_object_cleanup", AsyncMock())
     with pytest.raises(HTTPException) as error:
         await skill_engine._safe_r2_upload("artifacts/owned/file.pdf", b"file", "application/pdf")
     assert error.value.status_code == 503
@@ -83,14 +84,10 @@ def test_pdf_signing_failure_cannot_create_fake_links(  # [CHAT FIX 2]
         "is_configured",  # [CHAT FIX 2]
         property(lambda _: configured),  # [CHAT FIX 2]
     )  # [CHAT FIX 2]
+    monkeypatch.setattr(storage_engine, "get_object_size", AsyncMock(return_value=512))
     response = TestClient(app).get(  # [CHAT FIX 2]
         "/api/v1/library/018f3a30-0001-7000-8000-000000000001/pdf-url"  # [CHAT FIX 2]
     )  # [CHAT FIX 2]
-    assert response.status_code == (200 if local else 503)  # [CHAT FIX 2]
-    if local:  # [CHAT FIX 2]
-        assert response.json()["presigned_url"].startswith(  # [CHAT FIX 2]
-            "https://cdn.pansgpt.com/"  # [CHAT FIX 2]
-        )  # [CHAT FIX 2]
-    else:  # [CHAT FIX 2]
-        assert "storage" in response.json()["detail"].lower()  # [CHAT FIX 2]
-        assert "presigned_url" not in response.json()  # [CHAT FIX 2]
+    assert response.status_code == 503
+    assert "storage" in response.json()["detail"].lower()
+    assert "presigned_url" not in response.json()

@@ -93,11 +93,12 @@ export function DocumentUploadModal({
       setStage("uploading");
       const transferred = await fetch(upload.presigned_upload_url, {
         method: "PUT",
-        headers: { "Content-Type": "application/pdf" },
+        headers: { "If-None-Match": "*", "Content-Type": "application/pdf" },
         body: file,
         signal: controller.signal,
       });
-      if (!transferred.ok) throw new Error("The file transfer failed. Please try again.");
+      if (!transferred.ok && transferred.status !== 412)
+        throw new Error("The file transfer failed. Please try again.");
       setStage("confirming");
       const confirmed = await fetch(
         `${env.NEXT_PUBLIC_API_URL}/api/v1/library/${upload.document_id}/confirm-upload`,

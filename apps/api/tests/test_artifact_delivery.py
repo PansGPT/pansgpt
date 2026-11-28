@@ -21,7 +21,10 @@ from tests.test_artifact_security import OWNER, UNI
 
 @pytest.mark.parametrize("storage_fails", [False, True])
 async def test_presentation_is_saved_before_card_and_not_repeated_in_chat(
-    authenticated_student: UserContext, monkeypatch: pytest.MonkeyPatch, storage_fails: bool
+    authenticated_student: UserContext,
+    monkeypatch: pytest.MonkeyPatch,
+    storage_fails: bool,
+    saved_artifact_reference,
 ) -> None:
     engine = MultiTierLlmEngine()
     engine.gemini_key = "fixture-provider"
@@ -31,6 +34,7 @@ async def test_presentation_is_saved_before_card_and_not_repeated_in_chat(
         "app.engines.skill_registry.available_tools", AsyncMock(return_value=SKILL_TOOL_DEFINITIONS)
     )
     monkeypatch.setattr(type(storage_engine), "is_configured", property(lambda _: True))
+    monkeypatch.setattr("app.engines.skills.schedule_uncommitted_object_cleanup", AsyncMock())
     saved: dict[str, bytes] = {}
 
     async def upload(key: str, data: bytes, content_type: str) -> None:
@@ -105,6 +109,9 @@ async def test_presentation_is_saved_before_card_and_not_repeated_in_chat(
     )
     assert artifact.content["overview"] in text
     monkeypatch.setattr(storage_engine, "download_bytes", AsyncMock(return_value=original))
+    saved_artifact_reference[authenticated_student.id, artifact.storage_key] = [
+        {"document_id": None, "deleted_at": None, "citations": [], "artifact": {}},
+    ]
     response = TestClient(app).get(artifact.download_url)
     assert response.status_code == 200
     assert response.content == original
@@ -128,8 +135,16 @@ async def test_unconfigured_storage_cannot_advertise_a_download(
 
 @pytest.mark.parametrize("missing", [False, True])
 def test_missing_file_and_storage_outage_are_distinct(
-    authenticated_student: UserContext, monkeypatch: pytest.MonkeyPatch, missing: bool
+    authenticated_student: UserContext,
+    monkeypatch: pytest.MonkeyPatch,
+    missing: bool,
+    saved_artifact_reference,
 ) -> None:
+    saved_artifact_reference[
+        authenticated_student.id, f"artifacts/{UNI}/{OWNER}/pptx/fixture.pptx"
+    ] = [
+        {"document_id": None, "deleted_at": None, "citations": [], "artifact": {}},
+    ]
     error = (
         ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
         if missing
@@ -146,7 +161,13 @@ def test_missing_file_and_storage_outage_are_distinct(
 def test_unicode_filename_downloads_without_header_encoding_404(
     authenticated_student: UserContext,
     monkeypatch: pytest.MonkeyPatch,
+    saved_artifact_reference,
 ) -> None:
+    saved_artifact_reference[
+        authenticated_student.id, f"artifacts/{UNI}/{OWNER}/pptx/fixture.pptx"
+    ] = [
+        {"document_id": None, "deleted_at": None, "citations": [], "artifact": {}},
+    ]
     monkeypatch.setattr(storage_engine, "download_bytes", AsyncMock(return_value=b"fixture"))
     title = "\u03b2 blockers"
     response = TestClient(app).get(

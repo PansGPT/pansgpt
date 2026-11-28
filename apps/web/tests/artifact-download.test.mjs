@@ -24,6 +24,12 @@ test("historical API links are corrected to the artifact route", () => {
     assert.equal(new URL(result.url).pathname, "/api/v1/library/artifacts/download");
   }
 });
+test("historical university artifact keys retain the authenticated download route", () => {
+  const historical = "universities/018f3a10-0001-7000-8000-000000000001/artifacts/pdf/synthetic.pdf";
+  const result = artifactDownload({ storage_key: historical, title: "Saved study notes" }, base);
+  assert.equal(new URL(result.url).pathname, "/api/v1/library/artifacts/download");
+  assert.equal(new URL(result.url).searchParams.get("key"), historical);
+});
 test("untrusted URLs and traversal cannot receive authenticated downloads", () => {
   for (const artifact of [
     { download_url: `https://evil.example/api/v1/library/artifacts/download?key=${key}` },

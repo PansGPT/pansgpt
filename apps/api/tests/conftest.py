@@ -139,6 +139,12 @@ def mock_upload_services(monkeypatch: pytest.MonkeyPatch) -> MagicMock:  # [PREL
     connection.execute = AsyncMock(return_value="INSERT 0 1")  # [PRELAUNCH FIX]
     connection.fetchrow = AsyncMock(return_value={"max_storage_bytes": 10**9, "status": "active"})
     connection.fetchval = AsyncMock(return_value=0)
+
+    @asynccontextmanager
+    async def database(*args, **kwargs):
+        yield connection
+
+    monkeypatch.setattr(library, "require_db_connection", database)
     connection.close = AsyncMock()  # [PRELAUNCH FIX]
     monkeypatch.setattr(settings, "DATABASE_URL", "offline-unit-test")  # [PRELAUNCH FIX]
     monkeypatch.setattr(  # [PRELAUNCH FIX]
@@ -234,6 +240,9 @@ def tenant_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[TenantTestState]: 
             created_at=stamp,  # [TENANT FIX]
             topic=None,  # [TENANT FIX]
             lecturer_name=None,  # [TENANT FIX]
+            uploaded_by=user.id,
+            upload_etag=None,
+            current_upload=True,
         )  # [TENANT FIX]
     connection = MagicMock()  # [TENANT FIX]
 
@@ -255,7 +264,16 @@ def tenant_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[TenantTestState]: 
                 return row  # [TENANT FIX]
             return None  # [TENANT FIX]
         if "public.documents" in sql:  # [TENANT FIX]
-            row = documents.get(uuid.UUID(str(args[0])))  # [TENANT FIX]
+            catalog_lookup = "AND id=$3" in sql or "AND id = $3" in sql
+            row = documents.get(
+                uuid.UUID(str(args[2] if catalog_lookup else args[0]))
+            )  # [TENANT FIX]
+            if catalog_lookup:
+                return (
+                    row
+                    if row and row["university_id"] == args[0] and row["status"] == "active"
+                    else None
+                )
             if (  # [TENANT FIX]
                 row  # [TENANT FIX]
                 and "status = 'active'" in sql  # [TENANT FIX]
@@ -263,6 +281,12 @@ def tenant_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[TenantTestState]: 
                 and not (len(args) > 2 and args[2])  # [TENANT FIX]
             ):  # [TENANT FIX]
                 return None  # [TENANT FIX]
+            if row and "AND uploaded_by=$3" in sql:
+                return (
+                    row
+                    if args[1] in (None, row["university_id"]) and row["uploaded_by"] == args[2]
+                    else None
+                )
             if row and (  # [TENANT FIX]
                 "university_id = $2" not in sql or row["university_id"] == args[1]  # [TENANT FIX]
             ):  # [TENANT FIX]
@@ -280,6 +304,8 @@ def tenant_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[TenantTestState]: 
     connection.fetchval = AsyncMock(return_value=100)  # [TENANT FIX]
     connection.execute = AsyncMock(return_value="UPDATE 1")  # [TENANT FIX]
     connection.close = AsyncMock()  # [TENANT FIX]
+    connection.transaction.return_value.__aenter__ = AsyncMock()
+    connection.transaction.return_value.__aexit__ = AsyncMock(return_value=False)
 
     @asynccontextmanager  # [TENANT FIX]
     async def database(*args: object, **kwargs: object) -> AsyncIterator[MagicMock]:  # [TENANT FIX]
@@ -306,6 +332,9 @@ def tenant_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[TenantTestState]: 
     previous = dict(app.dependency_overrides)  # [TENANT FIX]
     app.dependency_overrides[get_current_user] = lambda: user  # [TENANT FIX]
     monkeypatch.setattr(chat, "get_db_connection", database)  # [TENANT FIX]
+    monkeypatch.setattr(library, "require_db_connection", database)
+    monkeypatch.setattr(library, "get_db_connection", database)
+    monkeypatch.setattr("app.routers.library_catalog.get_db_connection", database)
     monkeypatch.setattr(authorization, "get_db_connection", database)  # [TENANT FIX]
     monkeypatch.setattr(settings, "DATABASE_URL", "offline-unit-test")  # [TENANT FIX]
     monkeypatch.setattr(  # [TENANT FIX]
@@ -363,3 +392,21 @@ def authoritative_auth_store(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(dependencies, "get_db_connection", auth_connection)
     monkeypatch.setattr(auth, "get_db_connection", auth_connection)
     monkeypatch.setattr(admin, "get_db_connection", auth_connection)
+
+
+@pytest.fixture
+def saved_artifact_reference(monkeypatch: pytest.MonkeyPatch):
+    """Install exact saved references without faking the storage authorization check."""
+    from app.engines import artifact_access
+
+    references = {}
+
+    @asynccontextmanager
+    async def database():
+        conn = MagicMock()
+        conn.fetch = AsyncMock(side_effect=lambda sql, owner, key: references.get((owner, key), []))
+        conn.fetchval = AsyncMock(return_value=0)
+        yield conn
+
+    monkeypatch.setattr(artifact_access, "get_db_connection", database)
+    return references

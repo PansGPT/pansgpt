@@ -47,6 +47,13 @@ def test_missing_material_still_generates_and_saves_an_answer(
     assert "general academic knowledge" in prompt
 
 
+@pytest.fixture(autouse=True)
+def verified_upload(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        library.storage_engine, "verify_document_upload", AsyncMock(return_value='"fixture"')
+    )
+
+
 @pytest.mark.parametrize("alias", ["confirm-upload", "complete"])
 def test_pending_upload_waits_for_approval(
     tenant_state: TenantTestState, monkeypatch: pytest.MonkeyPatch, alias: str
@@ -72,7 +79,8 @@ def test_active_upload_is_still_queued(
 ) -> None:
     tenant_state.user.update(role="university_admin", roles=["university_admin"])
     enqueue = AsyncMock(return_value="queued-job")
-    monkeypatch.setattr(library, "enqueue_ingestion_job", enqueue)
+    monkeypatch.setattr(library, "record_job", enqueue)
+    monkeypatch.setattr(library, "dispatch_ingestion_job", AsyncMock())
     response = TestClient(app).post(f"/api/v1/library/{DOC_ID}/confirm-upload")
     assert response.status_code == 202
     assert response.json()["job_id"] == "queued-job"
@@ -83,12 +91,14 @@ def test_queue_failure_is_not_reported_as_synchronous_processing(
     tenant_state: TenantTestState, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     tenant_state.user.update(role="university_admin", roles=["university_admin"])
-    enqueue = AsyncMock(return_value=None)
-    monkeypatch.setattr(library, "enqueue_ingestion_job", enqueue)
+    monkeypatch.setattr(library, "record_job", AsyncMock(return_value="queued-job"))
+    dispatch = AsyncMock(return_value=False)
+    monkeypatch.setattr(library, "dispatch_ingestion_job", dispatch)
     response = TestClient(app).post(f"/api/v1/library/{DOC_ID}/confirm-upload")
-    assert response.status_code == 503
-    assert "Retry confirmation" in response.json()["detail"]
-    enqueue.assert_awaited_once()
+    assert response.status_code == 202
+    assert response.json()["job_id"] == "queued-job"
+    assert response.json()["mode"] == "queued"
+    dispatch.assert_awaited_once()
 
 
 @pytest.mark.parametrize("status", ["archived", "rejected"])

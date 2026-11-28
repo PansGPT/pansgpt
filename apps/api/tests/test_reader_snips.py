@@ -14,6 +14,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from PIL import Image
 
+from app.core.authorization import document_viewer
 from app.core.dependencies import UserContext, get_current_user
 from app.engines import reader_snips as engine
 from app.main import app
@@ -64,6 +65,7 @@ def snip_store(
     monkeypatch.setattr(api, "document_snip", renderer)
     monkeypatch.setattr(api.storage_engine, "upload_bytes", AsyncMock())
     monkeypatch.setattr(api.storage_engine, "delete_object", AsyncMock())
+    monkeypatch.setattr(api, "schedule_uncommitted_object_cleanup", AsyncMock())
     previous = dict(app.dependency_overrides)
     app.dependency_overrides[get_current_user] = lambda: user
     try:
@@ -76,14 +78,18 @@ def snip_store(
 def test_snip_is_rendered_from_authorized_pdf_and_saved_with_server_only_origin(
     snip_store: tuple[MagicMock, AsyncMock, UserContext],
 ) -> None:
-    conn, renderer, _ = snip_store
+    conn, renderer, user = snip_store
     response = TestClient(app).post(URL, json=PAYLOAD)
     assert response.status_code == 201, response.text
     renderer.assert_awaited_once_with("owned.pdf", ReaderSnipRequest.model_validate(PAYLOAD))
     sql, *values = conn.fetchrow.call_args.args
     assert "university_id = $1" in sql and "deleted_at IS NULL" in sql
-    assert values == [UNI, False, uuid.UUID(DOC)]
-    insert = conn.execute.call_args.args
+    assert values == [UNI, document_viewer(user, active_only=True), uuid.UUID(DOC)]
+    insert = next(
+        call.args
+        for call in conn.execute.call_args_list
+        if "INSERT INTO public.chat_attachments" in call.args[0]
+    )
     assert insert[2:4] == (uuid.UUID(SESSION), OWNER)
     assert insert[4] == f"chat/{UNI}/{OWNER}/{SESSION}/{response.json()['id']}"
     assert insert[6] == "image/png"
@@ -160,14 +166,17 @@ def test_bound_chat_general_upload_cannot_forge_image_provenance(
     api.storage_engine.upload_bytes.assert_not_awaited()
 
 
-def test_snip_commit_failure_removes_uploaded_object(
+def test_snip_commit_failure_preserves_durable_cleanup(
     snip_store: tuple[MagicMock, AsyncMock, UserContext],
 ) -> None:
     conn, _, _ = snip_store
     conn.execute.side_effect = [None, OSError("commit failed")]
-    with pytest.raises(OSError):
-        TestClient(app).post(URL, json=PAYLOAD)
-    api.storage_engine.delete_object.assert_awaited_once()
+    response = TestClient(app).post(URL, json=PAYLOAD)
+    assert response.status_code == 503
+    api.schedule_uncommitted_object_cleanup.assert_awaited_once_with(
+        api.storage_engine.upload_bytes.await_args.args[0]
+    )
+    api.storage_engine.delete_object.assert_not_awaited()
 
 
 @pytest.mark.parametrize(

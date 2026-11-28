@@ -5,6 +5,7 @@ Automated Cloudflare R2 CORS Configuration Script (Roadmap 5.1).
 Sets CORS rules on the R2 bucket to allow web frontend direct PUT/GET uploads.
 """
 
+import argparse
 import asyncio
 import os
 import sys
@@ -22,30 +23,23 @@ from app.engines.storage import storage_engine
 
 
 async def main():
-    print("--- Configuring Cloudflare R2 CORS Rules ---")
+    parser = argparse.ArgumentParser(
+        description="Apply approved R2 browser CORS origins."
+    )
+    parser.add_argument("--origin", action="append", required=True)
+    parser.add_argument("--apply", action="store_true", required=True)
+    args = parser.parse_args()
     if not storage_engine.is_configured:
-        print("Cloudflare R2 credentials not fully configured in environment.")
-        print(f"Bucket: {settings.r2_bucket_name}")
-        sys.exit(0)
+        raise SystemExit("Cloudflare R2 is not configured.")
 
-    print(f"Target Bucket: {settings.r2_bucket_name}")
-    print(f"Endpoint: {settings.r2_endpoint_url}")
-
-    allowed_origins = [
-        "http://localhost:3000",
-        "http://localhost:3001",
-        "https://pansgpt.com",
-        "https://app.pansgpt.com",
-        "https://staging.pansgpt.com",
-        "https://*.vercel.app",
-    ]
-
-    print(f"Configuring CORS for origins: {allowed_origins}")
-    success = await storage_engine.put_bucket_cors(allowed_origins)
+    print(f"Applying CORS to {settings.r2_bucket_name} for {args.origin}")
+    success = await storage_engine.put_bucket_cors(args.origin)
     if success:
         print("CORS rules applied successfully to R2 bucket.")
     else:
-        print("Failed to apply CORS rules to R2 bucket (check permissions).")
+        raise SystemExit(
+            "Failed to apply R2 CORS rules. Check bucket settings permissions."
+        )
 
 
 if __name__ == "__main__":

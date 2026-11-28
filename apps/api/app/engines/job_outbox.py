@@ -68,7 +68,7 @@ async def reconcile_jobs(ctx: dict[str, Any]) -> None:
         )
         rows = await conn.fetch(
             "SELECT j.* FROM public.background_jobs j JOIN public.documents d ON d.id=j.document_id "
-            "WHERE d.deleted_at IS NULL AND d.status='active' AND (j.status='pending' OR "
+            "WHERE d.deleted_at IS NULL AND d.status='active' AND (d.upload_expires_at IS NULL OR d.upload_etag IS NOT NULL) AND (j.status='pending' OR "
             "(j.status='delivered' AND j.updated_at < now()-interval '40 minutes' AND "
             "(d.ingestion_heartbeat IS NULL OR d.ingestion_heartbeat < now()-interval '10 minutes'))) "
             "ORDER BY j.updated_at LIMIT 20;"

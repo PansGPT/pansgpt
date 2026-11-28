@@ -120,7 +120,7 @@ async def test_owned_attachment_download_is_bounded_private_and_allows_used_file
 
 @pytest.mark.parametrize(
     "failure",
-    ["missing", "wrong_owner", "wrong_university", "oversize", "storage", "mismatched_size"],
+    ["missing", "wrong_owner", "oversize", "storage", "mismatched_size"],
 )
 async def test_attachment_download_rejects_inaccessible_or_corrupt_storage(
     client: AsyncClient,
@@ -133,10 +133,6 @@ async def test_attachment_download_rejects_inaccessible_or_corrupt_storage(
     if failure == "wrong_owner":
         row["object_key"] = str(row["object_key"]).replace(
             str(tenant_state.user.id), str(uuid.uuid4())
-        )
-    if failure == "wrong_university":
-        row["object_key"] = str(row["object_key"]).replace(
-            str(tenant_state.user.university_id), str(uuid.uuid4())
         )
     if failure == "oversize":
         row["byte_size"] = 11 * 1024 * 1024
@@ -204,8 +200,8 @@ async def test_preview_is_authenticated_private_and_uses_scoped_lookup(
     assert response.status_code == 200 and response.headers["content-type"] == "image/png"
     assert response.headers["cache-control"] == "private, no-store"
     sql, *params = conn.fetchrow.call_args.args
-    assert "a.session_id=$2" in sql and "a.user_id=$3" in sql and "u.university_id=$4" in sql
-    assert params[-1] == tenant_state.user.university_id
+    assert "a.session_id=$2" in sql and "a.user_id=$3" in sql and "s.user_id=a.user_id" in sql
+    assert params[-1] == tenant_state.user.id
     download.assert_awaited_once_with(row["object_key"], max_bytes=10 * 1024 * 1024)
     assert b"Private metadata" not in response.content
     with Image.open(io.BytesIO(response.content)) as result:

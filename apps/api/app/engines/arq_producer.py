@@ -16,15 +16,17 @@ logger = structlog.get_logger(__name__)
 async def enqueue_ingestion_job(
     document_id: str,
     storage_key: str,
-) -> str | None:
-    """
-    Enqueues an `ingest_document_job` to the ARQ Redis task queue.
-    Returns the ARQ job_id if successfully enqueued, or None if Redis is not configured
-    (such as in local CI / test environments).
-    """
+) -> str:
+    """Record an ingestion job durably and attempt immediate Redis delivery."""
     job_id = await record_job(document_id, storage_key, "ingest_document_job")
+    await dispatch_ingestion_job(document_id, storage_key, job_id)
+    return job_id
+
+
+async def dispatch_ingestion_job(document_id: str, storage_key: str, job_id: str) -> None:
+    """Attempt immediate delivery of an already committed outbox job."""
     if not settings.ENABLE_INGESTION or not settings.provider_privacy_allowed("google"):
-        return job_id
+        return
     redis_url = settings.UPSTASH_REDIS_URL or settings.REDIS_URL
     if not redis_url or "placeholder" in redis_url.lower() or "test" in redis_url.lower():
         logger.warning(
@@ -32,7 +34,7 @@ async def enqueue_ingestion_job(
             document_id=document_id,
             msg="No operational Redis URL configured. Ingestion job was not enqueued.",
         )
-        return job_id
+        return
 
     try:
         redis_settings = RedisSettings.from_dsn(redis_url)
@@ -41,7 +43,6 @@ async def enqueue_ingestion_job(
             await deliver_job(redis_pool, job_id, "ingest_document_job", document_id, storage_key)
         finally:
             await redis_pool.aclose()
-        return job_id
 
     except Exception as e:
         logger.error(
@@ -49,4 +50,3 @@ async def enqueue_ingestion_job(
             document_id=document_id,
             error=str(e),
         )
-        return job_id

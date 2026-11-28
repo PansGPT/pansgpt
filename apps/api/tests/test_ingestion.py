@@ -417,6 +417,9 @@ async def test_pdf_stream_url_endpoint(  # [TENANT FIX]
         "generate_presigned_get_url",  # [CHAT FIX 2]
         unittest.mock.AsyncMock(return_value="https://storage.invalid/verified"),  # [CHAT FIX 2]
     )  # [CHAT FIX 2]
+    monkeypatch.setattr(
+        storage_engine, "get_object_size", unittest.mock.AsyncMock(return_value=512)
+    )
     response = await client.get(f"/api/v1/library/{test_id}/pdf-url")
     assert response.status_code == 200
     data = response.json()
@@ -450,22 +453,16 @@ async def test_patch_document_endpoint(  # [TENANT FIX]
     )  # [TENANT FIX]
     tenant_state.user["role"] = "university_admin"  # [TENANT FIX]
     tenant_state.user["roles"] = ["university_admin"]  # [TENANT FIX]
-    monkeypatch.setattr(  # [TENANT FIX]
-        "app.routers.library.asyncpg.connect",  # [TENANT FIX]
-        unittest.mock.AsyncMock(  # [TENANT FIX]
-            side_effect=ConnectionError("Offline database fixture")  # [TENANT FIX]
-        ),  # [TENANT FIX]
-    )  # [TENANT FIX]
     # Empty body -> 422
     resp_empty = await client.patch(f"/api/v1/library/documents/{random_id}", json={})
     assert resp_empty.status_code == 422
 
-    # Valid payload -> 404 or 503 or 500 (offline DB)
+    # Valid payload reaches the authorized document update.
     resp_valid = await client.patch(
         f"/api/v1/library/documents/{random_id}",
         json={"title": "Updated Title"},
     )
-    assert resp_valid.status_code in (404, 503, 500)
+    assert resp_valid.status_code == 200
 
 
 @pytest.mark.asyncio

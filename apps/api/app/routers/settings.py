@@ -8,6 +8,7 @@ from uuid import UUID
 import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 
+from app.core.authorization import document_scope_sql, document_viewer
 from app.core.config import settings
 from app.core.database import get_db_connection
 from app.core.dependencies import UserContext, get_current_user, require_api_key
@@ -425,38 +426,34 @@ async def list_owned_uploads(
 ) -> OwnedAttachmentsResponse:
     """Return the signed-in user's own uploaded chat attachments.
     Distinguishes personal files from institution-managed library content.
-    Only attachments owned by this user under this university are returned."""
+    An owned personal file retains its identity across affiliations."""
     private(response)
     if limit < 1 or limit > 200:
         raise failure(422, "CONFLICT", "Invalid page size.")
     if offset < 0:
         raise failure(422, "CONFLICT", "Invalid offset.")
-    # university_id check: joins through users table so we cannot be fed a spoofed id
-    if not user.university_id:
-        raise failure(401, "SESSION_EXPIRED", "Sign in again to continue.")
     try:
         async with asyncio.timeout(12), get_db_connection(timeout=3) as conn:
             if conn is None:
                 raise ConnectionError()
             rows = await conn.fetch(
-                """SELECT a.id::text,a.filename AS name,a.content_type,a.byte_size AS size,
+                f"""SELECT a.id::text,a.filename AS name,a.content_type,a.byte_size AS size,
                    a.created_at,a.session_id::text,
                    (a.message_id IS NOT NULL) AS in_use
                    FROM public.chat_attachments a
                    JOIN public.users u ON u.id=a.user_id
                    JOIN public.chat_sessions s ON s.id=a.session_id AND s.user_id=a.user_id
-                   WHERE a.user_id=$1 AND u.university_id=$2 AND u.deleted_at IS NULL
-                     AND s.deleted_at IS NULL
-                     AND a.object_key='chat/' || $2::text || '/' || $1::text || '/' || a.session_id::text || '/' || a.id::text
+                   WHERE a.user_id=$1 AND u.deleted_at IS NULL AND s.deleted_at IS NULL
                      AND (s.document_id IS NULL OR EXISTS (
                        SELECT 1 FROM public.documents d WHERE d.id=s.document_id
-                         AND d.university_id=$2 AND d.deleted_at IS NULL))
+                         AND {document_scope_sql("$2", "$5")}))
                    ORDER BY a.created_at DESC,a.id DESC
                    LIMIT $3 OFFSET $4""",
                 user.id,
                 user.university_id,
                 limit + 1,
                 offset,
+                document_viewer(user, active_only=True),
             )
     except HTTPException:
         raise

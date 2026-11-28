@@ -1,5 +1,6 @@
 """Library HTTP contracts: bounded queries, owner context and real PDF access."""
 
+import json
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
@@ -8,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi.testclient import TestClient
 
+from app.core.authorization import document_viewer
 from app.core.dependencies import UserContext, get_current_user
 from app.main import app
 from app.routers import library_catalog as api
@@ -73,7 +75,7 @@ def test_catalog_filters_before_pagination_and_binds_identity(
     args = conn.fetchval.call_args.args
     assert args[1:] == (
         UNI,
-        False,
+        document_viewer(user),
         r"%100\%\_notes%",
         "PCL 401",
         "2025/2026",
@@ -85,19 +87,24 @@ def test_catalog_filters_before_pagination_and_binds_identity(
     assert query[-2:] == (24, 48)
     assert "p.user_id = $7" in query[0]
     assert "last_opened_at IS NOT NULL" in query[0]
-    assert "status = 'active' OR $2" in query[0]
+    assert "status = 'active'" in query[0]
     assert "deleted_at IS NULL" in query[0]
     assert "LIMIT $9 OFFSET $10" in query[0]
     assert "last_opened_at DESC" in query[0]
     assert conn.transaction.call_args.kwargs == {"isolation": "repeatable_read", "readonly": True}
     # Course/session facets cannot expose a different university or another student's history.
-    assert conn.fetch.call_args_list[1].args[1:] == (UNI, False, "2025/2026", "first")
-    assert conn.fetch.call_args_list[2].args[1:] == (UNI, False)
+    assert conn.fetch.call_args_list[1].args[1:] == (
+        UNI,
+        document_viewer(user),
+        "2025/2026",
+        "first",
+    )
+    assert conn.fetch.call_args_list[2].args[1:] == (UNI, document_viewer(user))
 
 
 @pytest.mark.parametrize(
     "role,review",
-    [("student", False), ("lecturer", True), ("university_admin", True), ("super_admin", True)],
+    [("student", False), ("lecturer", False), ("university_admin", True), ("super_admin", True)],
 )
 def test_catalog_role_scope(
     catalog_state: tuple[UserContext, MagicMock], role: str, review: bool
@@ -106,7 +113,10 @@ def test_catalog_role_scope(
     user["role"] = role
     user["roles"] = [role]
     assert TestClient(app).get("/api/v1/library/catalog").status_code == 200
-    assert conn.fetchval.call_args.args[1:3] == (UNI, review)
+    university, viewer = conn.fetchval.call_args.args[1:3]
+    assert university == UNI
+    assert json.loads(viewer)["reviewer"] is review
+    assert json.loads(viewer)["lecturer"] is (role == "lecturer")
 
 
 @pytest.mark.parametrize(
@@ -124,7 +134,7 @@ def test_catalog_role_scope(
 def test_invalid_catalog_queries_do_not_reach_database(
     catalog_state: tuple[UserContext, MagicMock], query: str
 ) -> None:
-    _, conn = catalog_state
+    user, conn = catalog_state
     assert TestClient(app).get("/api/v1/library/catalog?" + query).status_code == 422
     conn.fetch.assert_not_called()
 
@@ -137,7 +147,7 @@ def test_missing_university_rejected(catalog_state: tuple[UserContext, MagicMock
 
 
 def test_catalog_outage_is_not_empty_success(catalog_state: tuple[UserContext, MagicMock]) -> None:
-    _, conn = catalog_state
+    user, conn = catalog_state
     conn.fetchval.side_effect = TimeoutError("private connection detail")
     response = TestClient(app).get("/api/v1/library/catalog")
     assert response.status_code == 503
@@ -148,7 +158,7 @@ def test_catalog_outage_is_not_empty_success(catalog_state: tuple[UserContext, M
 def test_catalog_dto_excludes_storage_and_processing_fields(
     catalog_state: tuple[UserContext, MagicMock],
 ) -> None:
-    _, conn = catalog_state
+    user, conn = catalog_state
     row = dict(
         id=DOC,
         title="Synthetic material",
@@ -196,7 +206,7 @@ def test_pdf_link_is_real_scoped_and_private(
     mime: str,
     key: str,
 ) -> None:
-    _, conn = catalog_state
+    user, conn = catalog_state
     conn.fetchrow.return_value = {
         "storage_key": "original.pdf",
         "converted_key": converted,
@@ -210,7 +220,7 @@ def test_pdf_link_is_real_scoped_and_private(
     assert response.json()["expires_in_seconds"] == 900
     assert response.headers["cache-control"] == "private, no-store"
     signer.assert_awaited_once_with(key, expires_in=900)
-    assert conn.fetchrow.call_args.args[1:] == (UNI, False, uuid.UUID(DOC))
+    assert conn.fetchrow.call_args.args[1:] == (UNI, document_viewer(user), uuid.UUID(DOC))
 
 
 @pytest.mark.parametrize(
@@ -230,7 +240,7 @@ def test_pdf_link_failures_never_return_fake_urls(
     case: str,
     expected: int,
 ) -> None:
-    _, conn = catalog_state
+    user, conn = catalog_state
     conn.fetchrow.return_value = (
         None
         if case == "foreign-or-deleted"
@@ -263,7 +273,7 @@ def test_pdf_link_failures_never_return_fake_urls(
 def test_record_opened_binds_owner_and_preserves_reading_position(
     catalog_state: tuple[UserContext, MagicMock],
 ) -> None:
-    _, conn = catalog_state
+    user, conn = catalog_state
     conn.fetchrow.return_value = {
         "document_id": DOC,
         "last_opened_at": "2026-10-26T12:00:00Z",
@@ -278,7 +288,7 @@ def test_record_opened_binds_owner_and_preserves_reading_position(
     assert response.json()["last_page_read"] == 7
     assert response.headers["cache-control"] == "private, no-store"
     sql, *args = conn.fetchrow.call_args.args
-    assert args == [UNI, False, uuid.UUID(DOC), OWNER]
+    assert args == [UNI, document_viewer(user), uuid.UUID(DOC), OWNER]
     assert "DO UPDATE SET updated_at = now()" in sql
     assert "DO UPDATE SET last_page_read" not in sql
 
@@ -286,6 +296,6 @@ def test_record_opened_binds_owner_and_preserves_reading_position(
 def test_record_opened_rejects_inaccessible_document(
     catalog_state: tuple[UserContext, MagicMock],
 ) -> None:
-    _, conn = catalog_state
+    user, conn = catalog_state
     assert TestClient(app).post(f"/api/v1/library/catalog/{DOC}/opened").status_code == 404
     assert "university_id = $1" in conn.fetchrow.call_args.args[0]

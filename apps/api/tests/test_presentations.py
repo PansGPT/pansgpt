@@ -142,7 +142,7 @@ def test_unsafe_or_oversized_packages_are_rejected_before_parsing(mode):
     ],
 )
 def test_preview_denies_foreign_and_invalid_keys_before_storage(
-    authenticated_student, monkeypatch, key
+    authenticated_student, monkeypatch, key, saved_artifact_reference
 ):
     read = AsyncMock()
     monkeypatch.setattr(storage_engine, "download_bytes", read)
@@ -152,8 +152,13 @@ def test_preview_denies_foreign_and_invalid_keys_before_storage(
 
 
 def test_owned_preview_uses_isolated_parser_and_private_response(
-    authenticated_student, monkeypatch, deck
+    authenticated_student, monkeypatch, deck, saved_artifact_reference
 ):
+    saved_artifact_reference[
+        authenticated_student.id, f"artifacts/{UNI}/{OWNER}/pptx/file.pptx"
+    ] = [
+        {"document_id": None, "deleted_at": None, "citations": [], "artifact": {}},
+    ]
     read = AsyncMock(return_value=deck[0])
     monkeypatch.setattr(storage_engine, "download_bytes", read)
     response = TestClient(app).get(
@@ -195,8 +200,13 @@ async def test_timed_out_parser_is_killed_and_temporary_files_are_removed(monkey
 
 
 def test_corrupt_owned_file_returns_a_preview_error_with_download_still_independent(
-    authenticated_student, monkeypatch
+    authenticated_student, monkeypatch, saved_artifact_reference
 ):
+    saved_artifact_reference[
+        authenticated_student.id, f"artifacts/{UNI}/{OWNER}/pptx/file.pptx"
+    ] = [
+        {"document_id": None, "deleted_at": None, "citations": [], "artifact": {}},
+    ]
     monkeypatch.setattr(
         storage_engine, "download_bytes", AsyncMock(return_value=b"not a PowerPoint package")
     )

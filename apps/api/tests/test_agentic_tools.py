@@ -21,7 +21,10 @@ from tests.conftest import TenantTestState  # [TENANT FIX]
 
 @pytest.fixture(autouse=True)
 def mock_r2_artifact_upload(monkeypatch):
-    """Prevent tests from uploading dummy artifact files to live Cloudflare R2."""
+    """Keep the reservation and upload boundaries synthetic."""
+    monkeypatch.setattr(
+        "app.engines.skills.schedule_uncommitted_object_cleanup", unittest.mock.AsyncMock()
+    )
     monkeypatch.setattr(
         "app.engines.skills.r2_storage.upload_bytes",
         unittest.mock.AsyncMock(return_value="https://mock-r2-url/test"),

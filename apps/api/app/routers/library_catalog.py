@@ -7,7 +7,8 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
-from app.core.authorization import require_university
+from app.core.authorization import DOCUMENT_SCOPE as SCOPE
+from app.core.authorization import document_viewer, require_university
 from app.core.database import get_db_connection
 from app.core.dependencies import UserContext, get_current_user
 from app.engines.storage import storage_engine
@@ -22,7 +23,6 @@ from app.models.library_catalog import (
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
-SCOPE = "university_id = $1 AND deleted_at IS NULL AND (status = 'active' OR $2)"
 FIELDS = """id::text, title, course_code, course_title, topic, lecturer_name,
     page_count, file_size_bytes, mime_type, status::text, embedding_status::text,
     target_levels, academic_session, semester::text, created_at::text, updated_at::text,
@@ -32,10 +32,6 @@ ORDER = {
     "oldest": "created_at ASC, id ASC",
     "title": "lower(title) ASC, id ASC",
 }
-
-
-def can_review(user: UserContext) -> bool:
-    return bool((set(user.roles) | {user.role}) & {"lecturer", "university_admin", "super_admin"})
 
 
 @router.get("/catalog", response_model=LibraryCatalogResponse)
@@ -68,7 +64,7 @@ async def catalog(
     )
     params = (
         university,
-        can_review(user),
+        document_viewer(user),
         search,
         course_code,
         academic_session,
@@ -104,7 +100,7 @@ async def catalog(
                     "AND ($4::text IS NULL OR semester::text = $4) "
                     "GROUP BY course_code ORDER BY course_code",
                     university,
-                    can_review(user),
+                    document_viewer(user),
                     academic_session,
                     semester,
                 )
@@ -113,7 +109,7 @@ async def catalog(
                     f"WHERE {SCOPE} AND academic_session IS NOT NULL "
                     "ORDER BY academic_session DESC",
                     university,
-                    can_review(user),
+                    document_viewer(user),
                 )
     except HTTPException:
         raise
@@ -148,7 +144,7 @@ async def catalog_pdf(
                 "SELECT storage_key, converted_key, mime_type FROM public.documents "
                 f"WHERE {SCOPE} AND id = $3",
                 university,
-                can_review(user),
+                document_viewer(user),
                 document_id,
             )
         if row is None:
@@ -193,7 +189,7 @@ async def record_opened(
                 "ON CONFLICT (user_id,document_id) DO UPDATE SET updated_at = now() "
                 "RETURNING document_id::text, updated_at::text AS last_opened_at, last_page_read, total_pages",
                 university,
-                can_review(user),
+                document_viewer(user),
                 document_id,
                 user.id,
             )

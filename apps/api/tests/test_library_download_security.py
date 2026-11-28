@@ -1,3 +1,4 @@
+import json
 import uuid  # [TENANT FIX 2]
 from collections.abc import AsyncIterator, Iterator  # [TENANT FIX 2]
 from contextlib import asynccontextmanager  # [TENANT FIX 2]
@@ -53,15 +54,22 @@ def download_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[DownloadState]: 
         connection,  # [TENANT FIX 2]
     )  # [TENANT FIX 2]
 
-    async def fetchrow(sql: str, key: str) -> dict[str, object] | None:  # [TENANT FIX 2]
+    async def fetchval(
+        sql: str, university: uuid.UUID | None, viewer: str, key: str
+    ) -> uuid.UUID | None:
         row = state.document  # [TENANT FIX 2]
-        return (  # [TENANT FIX 2]
-            row  # [TENANT FIX 2]
-            if row and key in (row["storage_key"], row["converted_key"])  # [TENANT FIX 2]
-            else None  # [TENANT FIX 2]
-        )  # [TENANT FIX 2]
+        if (
+            row is None
+            or row["deleted_at"]
+            or key not in (row["storage_key"], row["converted_key"])
+        ):
+            return None
+        if university is not None and row["university_id"] != university:
+            return None
+        role = json.loads(viewer)
+        return uuid.uuid4() if row["status"] == "active" or role["reviewer"] else None
 
-    connection.fetchrow = AsyncMock(side_effect=fetchrow)  # [TENANT FIX 2]
+    connection.fetchval = AsyncMock(side_effect=fetchval)
 
     @asynccontextmanager  # [TENANT FIX 2]
     async def database() -> AsyncIterator[MagicMock]:  # [TENANT FIX 2]
@@ -313,6 +321,7 @@ async def test_generated_artifact_links_use_artifact_route(  # [TENANT FIX 2]
     configured: bool,  # [TENANT FIX 2]
 ) -> None:  # [TENANT FIX 2]
     upload = AsyncMock()  # [TENANT FIX 2]
+    monkeypatch.setattr(skills, "schedule_uncommitted_object_cleanup", AsyncMock())
     monkeypatch.setattr(  # [TENANT FIX 2]
         skills,  # [TENANT FIX 2]
         "r2_storage",  # [TENANT FIX 2]

@@ -561,8 +561,11 @@ for (const role of ["university_admin", "lecturer"]) {
     await page.route("https://files.example.test/synthetic-upload", async (route) => {
       expect(route.request().method()).toBe("PUT");
       expect(route.request().headers().authorization).toBeUndefined();
+      expect(route.request().headers()["if-none-match"]).toBe("*");
+      expect(route.request().headers()["content-type"]).toBe("application/pdf");
+      expect(route.request().postDataBuffer().length).toBe(calls[0].body.file_size_bytes);
       calls.push({ stage: "transfer" });
-      return route.fulfill({ status: 200, body: "" });
+      return route.fulfill({ status: role === "lecturer" ? 412 : 200, body: "" });
     });
     await page.route(`**/api/v1/library/${id}/confirm-upload`, async (route) => {
       calls.push({ stage: "confirm" });
