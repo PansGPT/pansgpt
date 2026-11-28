@@ -1,5 +1,7 @@
 # Stage 6B storage security remediation
 
+This report records the local remediation evidence. The [current Stage 6B execution runbook](staging-preparation-stage-6b-2026-11-28.md) contains the founder's final storage decisions, current candidate selection and staging-origin procedure. Its CORS configuration supersedes the example origin recorded below.
+
 ## Executive summary
 
 The release candidate now checks institutional document access before signing a URL or reading stored bytes. Private artifact downloads and presentation previews require a live saved reference owned by the caller. Uploads use create-only signed PUTs and verified confirmation. Retention follows exact stored references across historical affiliations.

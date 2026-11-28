@@ -1,5 +1,7 @@
 # Staging API and worker deployment - 20 October 2026
 
+This is a historical preparation record. Use the [current Stage 6B execution runbook](staging-preparation-stage-6b-2026-11-28.md) for the approved candidate, staging origin and workflow.
+
 Status: deployment candidate verified; actual Render deployment awaits account access. GitHub Actions was selected for staging worker checks; Oracle worker hosting is deferred. See [worker verification](worker-verification-2026-10-20.md) for its separate execution status.
 
 ## Verified preparation
