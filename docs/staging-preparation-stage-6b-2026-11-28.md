@@ -2,12 +2,12 @@
 
 **Readiness on 29 November 2026.** The candidate includes canonical R2 storage and a controlled rebind procedure. Use the final local verification record to check the candidate's quality gates. Hosted execution is on hold pending staging isolation, a permitted Preview origin, a verified database restore, backlog disposition and explicit approval of the execution window. The founder storage policy below is approved. Hosted, physical-device and institutional academic acceptance remain open. [Final local verification](final-predeployment-verification-2026-11-29.md)
 
-Use this runbook for execution. Use the linked storage handoff for the two-bucket manifest, copy and rollback procedure. [Canonical R2 storage](r2-standardization-stage-6b-2026-11-28.md) The storage-remediation report, October deployment record and Stage 5 ledger document the history and previously tested behavior. [Storage remediation](storage-security-remediation-stage-6b-2026-11-28.md) · [Historical deployment record](staging-deployment-2026-10-20.md) · [V1 acceptance ledger](v1-stabilization-stage-5-2026-11-27.md#v1-acceptance-ledger)
+Use this runbook for execution. The latest readiness record governs connection limits, backlog disposition, backup custody and the shared Production alias gate. Use the storage handoff for the two-bucket manifest, copy and rollback procedure. [Operational readiness record](stage6b-operational-readiness-2026-11-29.md) · [Canonical R2 storage](r2-standardization-stage-6b-2026-11-28.md) · [Storage remediation](storage-security-remediation-stage-6b-2026-11-28.md) · [Historical deployment record](staging-deployment-2026-10-20.md) · [V1 acceptance ledger](v1-stabilization-stage-5-2026-11-27.md#v1-acceptance-ledger)
 
 ## Execution checklist
 
 1. Confirm the full approved checkpoint, Git triggers, protected aliases and separate execution authorization.
-2. Verify staging isolation and compare runtime credentials privately.
+2. Resolve the existing Production alias's verified dependency on staging Render and Supabase before gating writers or touching either dependency. Verify the remaining staging isolation and compare runtime credentials privately.
 3. Approve redacted backlog dispositions and enforce the staging write freeze.
 4. Verify the encrypted backup by restoration, compare the fresh ledger, and rehearse the pending migrations. Apply only the approved pending set in the authorized window.
 5. Approve and stage the exact Preview, API, Auth and R2 settings. Validate the deploy and rollback targets.
@@ -18,14 +18,14 @@ Use this runbook for execution. Use the linked storage handoff for the two-bucke
 
 ## 1. Exact candidate and deployment safeguards
 
-| Revision                                       | Verified identity                                                                                                                                              |
-| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Previous storage security baseline             | `118b3b58ac50f732fb9dacf5d4a14711fde09480` on `fix/v1-stabilization-checkpoints`                                                                               |
-| Local `main` and last-known `origin/main`      | `6cccd05040254062d63160513572cd39a2acd769`                                                                                                                     |
-| Current hosted revisions in founder inspection | Render staging and Vercel Production-scope deployment both report `6cccd05`. Capture full SHA and deploy ID in each dashboard before the window.               |
-| Prior final-readiness checkpoint               | `602e7fcdb9963210e34cd88e17f176c597eeaea7`                                                                                                                     |
-| Reviewed canonical storage checkpoint          | `0784c28a48acdcf88c44d5e1e6a2ebc543238b04`                                                                                                                     |
-| Execution checkpoint                           | Use the final verification checkpoint's full SHA from the separate approval record. It must include the canonical migration and the final verification record. |
+| Revision                                       | Verified identity                                                                                                                                                                                    |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Previous storage security baseline             | `118b3b58ac50f732fb9dacf5d4a14711fde09480` on `fix/v1-stabilization-checkpoints`                                                                                                                     |
+| Local `main` and last-known `origin/main`      | `6cccd05040254062d63160513572cd39a2acd769`                                                                                                                                                           |
+| Current hosted revisions in founder inspection | Render staging and Vercel Production-scope deployment both report `6cccd05`. Capture full SHA and deploy ID in each dashboard before the window.                                                     |
+| Prior final-readiness checkpoint               | `602e7fcdb9963210e34cd88e17f176c597eeaea7`                                                                                                                                                           |
+| Reviewed canonical storage checkpoint          | `0784c28a48acdcf88c44d5e1e6a2ebc543238b04`                                                                                                                                                           |
+| Verified release candidate                     | `f7a65acd9a36aa676fcbf35b0539725a98f7c4d6`. Confirm this exact SHA in the separate execution approval. The operational preparation checkpoint may advance the branch by the two runbook files below. |
 
 **Dashboard owners first.** Identify all Git-linked branches, Vercel Preview settings and ignored-build rules, Render deployment hooks, Blueprint source branch, automatic sync and any external automation. This repository's Render Blueprint manages both services, declares staging auto-deploy on and production auto-deploy off, and leaves the selected branches to the service/Blueprint configuration. Keep staging auto-deploy off through the window and establish that a Blueprint sync cannot reset it or touch production. Stage-only Render environment edits use **Save only** before manual deployment. A dashboard exact-commit deploy disables auto-deploy for that service, and recording the off state before branch publication prevents an earlier race. [Render Blueprint spec](https://render.com/docs/blueprint-spec) · [Render exact-commit deploys](https://render.com/docs/deploys#deploying-a-specific-commit) · [Render environment variables](https://render.com/docs/configure-environment-variables)
 
@@ -36,10 +36,19 @@ The first block is local verification. Supply the 40-character SHA from the appr
 ```powershell
 $CanonicalStorage = '0784c28a48acdcf88c44d5e1e6a2ebc543238b04'
 $ExpectedMain = '6cccd05040254062d63160513572cd39a2acd769'
+$ReviewedCandidate = 'f7a65acd9a36aa676fcbf35b0539725a98f7c4d6'
 $ApprovedSha = Read-Host 'Approved full Stage 6B checkpoint SHA'
-if ($ApprovedSha -notmatch '^[0-9a-fA-F]{40}$') { throw 'Enter the full approved SHA' }
-$Candidate = git rev-parse --verify 'fix/v1-stabilization-checkpoints^{commit}'
+if ($ApprovedSha -ne $ReviewedCandidate) { throw 'Approval must name the full reviewed release SHA' }
+$Candidate = git rev-parse --verify "${ApprovedSha}^{commit}"
 if ($LASTEXITCODE -ne 0 -or $Candidate -ne $ApprovedSha) { throw 'Candidate differs from approval' }
+$PreparationTip = git rev-parse --verify 'fix/v1-stabilization-checkpoints^{commit}'
+if ($LASTEXITCODE -ne 0) { throw 'Preparation branch is missing' }
+git merge-base --is-ancestor $Candidate $PreparationTip
+if ($LASTEXITCODE -ne 0) { throw 'Preparation branch no longer contains the approved candidate' }
+git diff --quiet $Candidate $PreparationTip -- . `
+  ':(exclude)docs/staging-preparation-stage-6b-2026-11-28.md' `
+  ':(exclude)docs/stage6b-operational-readiness-2026-11-29.md'
+if ($LASTEXITCODE -ne 0) { throw 'Preparation branch contains changes beyond the permitted files' }
 git merge-base --is-ancestor $CanonicalStorage $Candidate
 if ($LASTEXITCODE -ne 0) { throw 'Reviewed canonical storage is missing from candidate' }
 git cat-file -e "${Candidate}:supabase/migrations/20261128180000_canonical_r2_storage.sql"
@@ -84,7 +93,7 @@ Founder dashboard readings are snapshots. Recheck them at execution. Historical 
 | Google        | Free Embedding 2 shows 100 RPM, 30,000 input TPM and 1,000 requests/day. Historical embedding use reached 96 RPM.                                                                                                                                    | Confirm active quota project, minute and daily headroom, 1536 dimensions, and actual Gemma generation limits separately. Preserve the approved retention exception and its disclosure.                                                                                                                                                                                                                                                                                    |
 | OpenRouter    | Balance is negative $0.20 and account privacy settings are permissive.                                                                                                                                                                               | Exclude from the acceptance route and capacity model until billing availability, exact model/endpoint and privacy eligibility are independently approved. Preserve the privacy guard.                                                                                                                                                                                                                                                                                     |
 
-Plan for up to 10 connections per API process and three per worker process, or 16 for one API and both workers, before external clients, deploy overlap, maintenance or recovery. Verify the actual application pool settings and distinguish session pooler client limits from PostgreSQL backend usage.
+The shipped pools can reach 10 API connections and three per worker process. Use the serial worker sequence for this candidate and treat any old/new API overlap as a separate gate. The proposed `6/2/2` pool caps require a separately reviewed code/configuration change. Measure clients and server connections independently. [Connection budget](stage6b-operational-readiness-2026-11-29.md#connection-budget)
 
 Inspect where config is inherited, including an attached environment group and workers' inherited process environment. A missing variable on the Production service screen is insufficient proof of isolation. A separate `AI_CAPACITY_SCOPE` isolates admission keys only. ARQ uses `arq:queue`, `arq:picture_queue` and Redis Pub/Sub includes `pansgpt:quiz:wake`. Use an exclusively staging Redis resource. Confirm provider account sharing and reconcile live capacity before a scope/key rollover. Use staging `AI_CAPACITY_SCOPE=pansgpt-staging`; preserve guard accounting and independently budget any shared provider account. [Upstash pricing](https://upstash.com/pricing/redis) · [Supabase connection settings](https://supabase.com/kb/troubleshooting/how-to-change-max-database-connections-_BQ8P5) · [Provider privacy exceptions](provider-privacy.md)
 
@@ -145,7 +154,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Ledger restore failed' }
 
 Review actual dump coverage for Auth users and identities, custom Auth triggers/policies, roles/grants, `vector` and `pg_cron`, migration history and any encrypted tables or Vault dependencies before calling the backup recoverable. Verify counts, synthetic login or token issuer compatibility, trigger presence, representative RLS and critical job and storage reference tables. Restore any custom managed-schema objects using the reviewed versioned definitions rather than dashboard SQL edits. Record Auth settings and cron separately and keep outbound integrations and scheduled workers disabled on the restore target. Verify secrets and key material privately if the project actually uses Vault/column encryption. R2 bytes require a separate recovery inventory and plan. Keep existing R2 objects and the historical cohort untouched. Review archive retention and the recovery point before allowing staging writes. [Supabase CLI backup and restore](https://supabase.com/docs/guides/platform/migrating-within-supabase/backup-restore) · [Database backups](https://supabase.com/docs/guides/platform/backups)
 
-The preceding certificate-verified probe found **39 of 41** versions applied and zero remote-only versions. The current candidate has **42** migrations. Recheck the ledger and expect the following ordered pending set if there were no intervening changes. Stop for remote-only versions, duplicate live timetable groups, unreviewed schema drift, or an unexpected pending version.
+The latest certificate-verified probe found **39 of 42** versions applied, zero remote-only versions and zero duplicate live timetable groups. Recheck the ledger during the approved window. Stop for remote-only versions, duplicate live timetable groups, unreviewed schema drift, or an unexpected pending version.
 
 1. `20261127120000_scope_live_timetable_uniqueness.sql`
 2. `20261128120000_storage_ownership_and_upload_integrity.sql`
