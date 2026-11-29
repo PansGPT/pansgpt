@@ -2,7 +2,7 @@
 
 **Readiness on 29 November 2026.** The candidate includes canonical R2 storage and a controlled rebind procedure. Use the final local verification record to check the candidate's quality gates. Hosted execution is on hold pending staging isolation, a permitted Preview origin, a verified database restore, backlog disposition and explicit approval of the execution window. The founder storage policy below is approved. Hosted, physical-device and institutional academic acceptance remain open. [Final local verification](final-predeployment-verification-2026-11-29.md)
 
-Use this runbook for execution. The latest readiness record governs connection limits, backlog disposition, backup custody and the shared Production alias gate. Use the storage handoff for the two-bucket manifest, copy and rollback procedure. [Operational readiness record](stage6b-operational-readiness-2026-11-29.md) · [Canonical R2 storage](r2-standardization-stage-6b-2026-11-28.md) · [Storage remediation](storage-security-remediation-stage-6b-2026-11-28.md) · [Historical deployment record](staging-deployment-2026-10-20.md) · [V1 acceptance ledger](v1-stabilization-stage-5-2026-11-27.md#v1-acceptance-ledger)
+Use this runbook for execution and the authoritative ledger for gate status, dependencies, approvals and evidence. The operational report records the connection findings, backlog snapshot, backup custody blockers and shared Production alias evidence. Use the storage handoff for the two-bucket manifest, copy and rollback procedure. [Release-readiness ledger](release-readiness-ledger.md) · [Operational readiness record](stage6b-operational-readiness-2026-11-29.md) · [Canonical R2 storage](r2-standardization-stage-6b-2026-11-28.md) · [Storage remediation](storage-security-remediation-stage-6b-2026-11-28.md) · [Historical deployment record](staging-deployment-2026-10-20.md)
 
 ## Execution checklist
 
@@ -18,14 +18,14 @@ Use this runbook for execution. The latest readiness record governs connection l
 
 ## 1. Exact candidate and deployment safeguards
 
-| Revision                                       | Verified identity                                                                                                                                                                                    |
-| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Previous storage security baseline             | `118b3b58ac50f732fb9dacf5d4a14711fde09480` on `fix/v1-stabilization-checkpoints`                                                                                                                     |
-| Local `main` and last-known `origin/main`      | `6cccd05040254062d63160513572cd39a2acd769`                                                                                                                                                           |
-| Current hosted revisions in founder inspection | Render staging and Vercel Production-scope deployment both report `6cccd05`. Capture full SHA and deploy ID in each dashboard before the window.                                                     |
-| Prior final-readiness checkpoint               | `602e7fcdb9963210e34cd88e17f176c597eeaea7`                                                                                                                                                           |
-| Reviewed canonical storage checkpoint          | `0784c28a48acdcf88c44d5e1e6a2ebc543238b04`                                                                                                                                                           |
-| Verified release candidate                     | `f7a65acd9a36aa676fcbf35b0539725a98f7c4d6`. Confirm this exact SHA in the separate execution approval. The operational preparation checkpoint may advance the branch by the two runbook files below. |
+| Revision                                       | Verified identity                                                                                                                                                                                  |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Previous storage security baseline             | `118b3b58ac50f732fb9dacf5d4a14711fde09480` on `fix/v1-stabilization-checkpoints`                                                                                                                   |
+| Local `main` and last-known `origin/main`      | `6cccd05040254062d63160513572cd39a2acd769`                                                                                                                                                         |
+| Current hosted revisions in founder inspection | Render staging and Vercel Production-scope deployment both report `6cccd05`. Capture full SHA and deploy ID in each dashboard before the window.                                                   |
+| Prior final-readiness checkpoint               | `602e7fcdb9963210e34cd88e17f176c597eeaea7`                                                                                                                                                         |
+| Reviewed canonical storage checkpoint          | `0784c28a48acdcf88c44d5e1e6a2ebc543238b04`                                                                                                                                                         |
+| Verified release candidate                     | `f7a65acd9a36aa676fcbf35b0539725a98f7c4d6`. Confirm this exact SHA in the separate execution approval. The preparation branch may advance only within the documentation paths listed in the guard. |
 
 **Dashboard owners first.** Identify all Git-linked branches, Vercel Preview settings and ignored-build rules, Render deployment hooks, Blueprint source branch, automatic sync and any external automation. This repository's Render Blueprint manages both services, declares staging auto-deploy on and production auto-deploy off, and leaves the selected branches to the service/Blueprint configuration. Keep staging auto-deploy off through the window and establish that a Blueprint sync cannot reset it or touch production. Stage-only Render environment edits use **Save only** before manual deployment. A dashboard exact-commit deploy disables auto-deploy for that service, and recording the off state before branch publication prevents an earlier race. [Render Blueprint spec](https://render.com/docs/blueprint-spec) · [Render exact-commit deploys](https://render.com/docs/deploys#deploying-a-specific-commit) · [Render environment variables](https://render.com/docs/configure-environment-variables)
 
@@ -46,8 +46,13 @@ if ($LASTEXITCODE -ne 0) { throw 'Preparation branch is missing' }
 git merge-base --is-ancestor $Candidate $PreparationTip
 if ($LASTEXITCODE -ne 0) { throw 'Preparation branch no longer contains the approved candidate' }
 git diff --quiet $Candidate $PreparationTip -- . `
+  ':(exclude)AGENTS.md' `
+  ':(exclude)docs/build_roadmap.md' `
+  ':(exclude)docs/implementation_plan.md' `
+  ':(exclude)docs/release-readiness-ledger.md' `
   ':(exclude)docs/staging-preparation-stage-6b-2026-11-28.md' `
-  ':(exclude)docs/stage6b-operational-readiness-2026-11-29.md'
+  ':(exclude)docs/stage6b-operational-readiness-2026-11-29.md' `
+  ':(exclude)docs/v1-stabilization-stage-5-2026-11-27.md'
 if ($LASTEXITCODE -ne 0) { throw 'Preparation branch contains changes beyond the permitted files' }
 git merge-base --is-ancestor $CanonicalStorage $Candidate
 if ($LASTEXITCODE -ne 0) { throw 'Reviewed canonical storage is missing from candidate' }

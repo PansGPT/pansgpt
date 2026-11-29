@@ -354,7 +354,7 @@ It targets **students**, **lecturers**, and **university administrators** at mul
 
 ### 🗂️ Sections Tracker
 
-These checkmarks record design coverage. Use the [V1 acceptance ledger](v1-stabilization-stage-5-2026-11-27.md#v1-acceptance-ledger) for implementation and release status. PDF Reader Learn Mode, standalone Notes, native mobile and desktop are outside V1. Home Learn is an extracurricular editorial feature with V1 inclusion pending. Its archived prototype has no live route or publishing workflow. Tasks and Streaks remain implemented and available while the founders consider deferral.
+These checkmarks record design coverage. Use the [release-readiness ledger](release-readiness-ledger.md) for current evidence, deferrals and release gates. PDF Reader Learn Mode, standalone Notes, native mobile and desktop are outside V1. Home Learn is an extracurricular editorial feature with V1 inclusion pending. Its archived prototype has no live route or publishing workflow. Tasks and Streaks remain implemented and available while the founders consider deferral.
 
 - [x] **Section 1: Stack Decisions**
 - [x] **Section 2: System Architecture**

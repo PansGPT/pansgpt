@@ -38,6 +38,8 @@ Changes are in `apps/api/app/routers/academic.py`, `apps/api/app/engines/governa
 
 ## V1 acceptance ledger
 
+This table preserves the Stage 5 evidence baseline. Track current status, required evidence and outstanding gates in the [authoritative release-readiness ledger](release-readiness-ledger.md).
+
 The entries reflect actual entry points and dependencies. Hosted status is open across all retained experiences. A synthetic browser test exercises browser behavior with controlled data. Real loopback SQL or ARQ is labelled when used. Device status refers to physical mobile/tablet hardware. Browser emulation evidence is recorded in the verification section.
 
 | V1 scope and required workflow                            | Implemented entry points and runtime dependencies                                                                                                                                                                                                                                                   | Local evidence and limitations                                                                                                                                                                                                                                                                                   | Hosted, device and academic status                                                                                                                                                                           | Release gate                                                |

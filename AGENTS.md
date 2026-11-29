@@ -1,6 +1,7 @@
 # PansGPT 2.0 — Agent Engineering & Architectural Rules
 
 > **Canonical Sources of Truth**: `docs/build_roadmap.md` (Phased Execution) & `docs/implementation_plan.md` (28-Section System Architecture).
+> **Release status and evidence**: [Release-readiness ledger](docs/release-readiness-ledger.md) is authoritative for staging execution, hosted acceptance and student release gates. Update its applicable rows with scoped evidence as engineering work progresses. Carry open gates forward even when a later request omits them. Use the [Stage 6B runbook](docs/staging-preparation-stage-6b-2026-11-28.md) for execution.
 > **Rule Precedence**: The rules in this file are non-negotiable and strictly enforced across all development sessions.
 
 ---

@@ -195,7 +195,7 @@ PR reviewed + CI green → merged to main
 
 ## 📋 Phase Overview
 
-Phase numbers describe the long-term roadmap. The [V1 acceptance ledger](v1-stabilization-stage-5-2026-11-27.md#v1-acceptance-ledger) records current implementation, local evidence and release gates. Phase 10A covers the Home dashboard. Phase 10B covers the PDF Reader.
+Phase numbers describe the long-term roadmap. The [release-readiness ledger](release-readiness-ledger.md) governs current evidence, deferrals and release gates. Phase 10A covers the Home dashboard. Phase 10B covers the PDF Reader.
 
 |    #    | Phase                         |                        Status                         | What Gets Built                                                                                          | Gate Before Continuing                                                         |
 | :-----: | ----------------------------- | :---------------------------------------------------: | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
