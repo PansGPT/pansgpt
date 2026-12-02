@@ -49,10 +49,14 @@ test("verified workspace navigation, profile, account themes, failures and mobil
     page.getByRole("heading", { name: /^Good (morning|afternoon|evening), Shell$/ })
   ).toBeVisible();
 
-  await expect(page.getByRole("heading", { name: "Your next session starts here" })).toBeVisible();
+  const libraryShelf = page.getByRole("region", { name: "From your library", exact: true });
   await expect(
-    page.getByRole("heading", { name: "Recently opened documents", exact: true })
+    libraryShelf.getByRole("heading", { name: "Your next session starts here" })
   ).toBeVisible();
+  await expect(libraryShelf.getByRole("link", { name: "Explore your library" })).toHaveAttribute(
+    "href",
+    "/app/library"
+  );
   await expect(page.locator('a[href="/app/learn"]')).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Activities", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Notifications", exact: true })).toHaveCount(0);

@@ -261,10 +261,25 @@ def test_chat_route_bounds_hanging_retrieval(  # [CHAT FIX]
     tenant_state: TenantTestState,  # [CHAT FIX]
     monkeypatch: pytest.MonkeyPatch,  # [CHAT FIX]
 ) -> None:  # [CHAT FIX]
-    monkeypatch.setattr(settings, "CHAT_TOTAL_TIMEOUT_S", 0.03)  # [CHAT FIX]
+    timeout_at = asyncio.timeout_at
+    timeouts: dict[asyncio.Task[object], list[tuple[float, asyncio.Timeout]]] = {}
 
-    async def hang(*args: object, **kwargs: object) -> None:  # [CHAT FIX]
-        await asyncio.Event().wait()  # [CHAT FIX]
+    def observe_timeout(deadline: float | None) -> asyncio.Timeout:
+        timeout = timeout_at(deadline)
+        if (task := asyncio.current_task()) is not None and deadline is not None:
+            timeouts.setdefault(task, []).append((deadline, timeout))
+        return timeout
+
+    monkeypatch.setattr(asyncio, "timeout_at", observe_timeout)
+
+    async def hang(*args: object, **kwargs: object) -> None:
+        task = asyncio.current_task()
+        assert task is not None
+        # Expire the real request timeout only after retrieval starts. This
+        # isolates it from the earlier preparation and retrieval deadlines.
+        _, request_timeout = max(timeouts[task], key=lambda item: item[0])
+        request_timeout.reschedule(asyncio.get_running_loop().time())
+        await asyncio.Event().wait()
 
     tenant_state.retrieval.side_effect = hang  # [CHAT FIX]
     response = TestClient(app).post(  # [CHAT FIX]
@@ -276,6 +291,7 @@ def test_chat_route_bounds_hanging_retrieval(  # [CHAT FIX]
     assert "The answer timed out." in response.text  # [CHAT FIX]
     assert "event: done" in response.text  # Semantic inference starts before retrieval.
     assert '"code": "TIMEOUT"' in response.text
+    tenant_state.retrieval.assert_awaited_once()
 
 
 def test_chat_route_forwards_model_error(tenant_state: TenantTestState) -> None:  # [CHAT FIX]

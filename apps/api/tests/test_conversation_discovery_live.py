@@ -185,10 +185,22 @@ async def test_semantic_title_null_generated_and_manual_race(discovery, monkeypa
     assert not await chat_titles.claim_title(conn, race, str(user.id), "Other question")
 
 
-async def test_purge_enqueues_owned_artifacts_only_after_last_chat_reference(discovery):
+@pytest.mark.parametrize(
+    ("layout", "bulk"),
+    [("legacy", False), ("canonical", False), ("historical", False), ("canonical", True)],
+)
+async def test_purge_enqueues_owned_artifacts_only_after_last_chat_reference(
+    discovery, layout, bulk
+):
     client, conn, user = discovery
     first, second = await create(client), await create(client)
-    key = f"artifacts/{user.university_id}/{user.id}/pptx/{uuid7()}.pptx"
+    filename = f"{uuid7()}.pptx"
+    prefixes = {
+        "legacy": f"artifacts/{user.university_id}/{user.id}/pptx",
+        "canonical": f"{user.university_id}/private/{user.id}/artifacts",
+        "historical": f"universities/{user.university_id}/artifacts/pptx",
+    }
+    key = f"{prefixes[layout]}/{filename}"
     parts = json.dumps(
         {"artifacts": [{"storage_key": key}, {"storage_key": "artifacts/foreign/private.pptx"}]}
     )
@@ -198,11 +210,16 @@ async def test_purge_enqueues_owned_artifacts_only_after_last_chat_reference(dis
             session,
             parts,
         )
-    await conn.execute("DELETE FROM public.chat_sessions WHERE id=$1", first)
-    assert not await conn.fetchval(
-        "SELECT EXISTS(SELECT 1 FROM public.storage_cleanup_jobs WHERE object_key=$1)", key
-    )
-    await conn.execute("DELETE FROM public.chat_sessions WHERE id=$1", second)
+    if bulk:
+        await conn.execute(
+            "DELETE FROM public.chat_sessions WHERE id=ANY($1::uuid[])", [first, second]
+        )
+    else:
+        await conn.execute("DELETE FROM public.chat_sessions WHERE id=$1", first)
+        assert not await conn.fetchval(
+            "SELECT EXISTS(SELECT 1 FROM public.storage_cleanup_jobs WHERE object_key=$1)", key
+        )
+        await conn.execute("DELETE FROM public.chat_sessions WHERE id=$1", second)
     assert await conn.fetchval(
         "SELECT EXISTS(SELECT 1 FROM public.storage_cleanup_jobs WHERE object_key=$1)", key
     )
