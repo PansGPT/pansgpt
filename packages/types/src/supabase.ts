@@ -1338,6 +1338,8 @@ export type Database = {
           total_chunks: number;
           university_id: string;
           updated_at: string;
+          upload_etag: string | null;
+          upload_expires_at: string | null;
           uploaded_by: string | null;
         };
         Insert: {
@@ -1370,6 +1372,8 @@ export type Database = {
           total_chunks?: number;
           university_id: string;
           updated_at?: string;
+          upload_etag?: string | null;
+          upload_expires_at?: string | null;
           uploaded_by?: string | null;
         };
         Update: {
@@ -1402,6 +1406,8 @@ export type Database = {
           total_chunks?: number;
           university_id?: string;
           updated_at?: string;
+          upload_etag?: string | null;
+          upload_expires_at?: string | null;
           uploaded_by?: string | null;
         };
         Relationships: [
@@ -2336,12 +2342,70 @@ export type Database = {
           },
         ];
       };
+      r2_storage_moves: {
+        Row: {
+          applied_at: string | null;
+          byte_size: number;
+          destination_bucket: string;
+          destination_etag: string | null;
+          destination_key: string;
+          kind: string;
+          owner_id: string | null;
+          record_id: string;
+          session_id: string | null;
+          sha256: string | null;
+          source_bucket: string;
+          source_etag: string | null;
+          source_key: string;
+          state: string;
+          university_id: string;
+          verified_at: string | null;
+        };
+        Insert: {
+          applied_at?: string | null;
+          byte_size: number;
+          destination_bucket: string;
+          destination_etag?: string | null;
+          destination_key: string;
+          kind: string;
+          owner_id?: string | null;
+          record_id: string;
+          session_id?: string | null;
+          sha256?: string | null;
+          source_bucket: string;
+          source_etag?: string | null;
+          source_key: string;
+          state?: string;
+          university_id: string;
+          verified_at?: string | null;
+        };
+        Update: {
+          applied_at?: string | null;
+          byte_size?: number;
+          destination_bucket?: string;
+          destination_etag?: string | null;
+          destination_key?: string;
+          kind?: string;
+          owner_id?: string | null;
+          record_id?: string;
+          session_id?: string | null;
+          sha256?: string | null;
+          source_bucket?: string;
+          source_etag?: string | null;
+          source_key?: string;
+          state?: string;
+          university_id?: string;
+          verified_at?: string | null;
+        };
+        Relationships: [];
+      };
       storage_cleanup_jobs: {
         Row: {
           attempts: number;
           created_at: string;
           id: string;
           is_prefix: boolean;
+          next_attempt_at: string;
           object_key: string;
         };
         Insert: {
@@ -2349,6 +2413,7 @@ export type Database = {
           created_at?: string;
           id?: string;
           is_prefix?: boolean;
+          next_attempt_at?: string;
           object_key: string;
         };
         Update: {
@@ -2356,6 +2421,7 @@ export type Database = {
           created_at?: string;
           id?: string;
           is_prefix?: boolean;
+          next_attempt_at?: string;
           object_key?: string;
         };
         Relationships: [];
@@ -3092,6 +3158,10 @@ export type Database = {
       };
       prepare_document_reembed: { Args: { doc_id: string }; Returns: undefined };
       purge_soft_deleted_records: { Args: never; Returns: undefined };
+      rebind_r2_storage_moves: {
+        Args: { p_reverse?: boolean };
+        Returns: number;
+      };
       reconcile_chat_credits: { Args: never; Returns: undefined };
       refund_chat_credit: {
         Args: { p_reference_id: string; p_user_id: string };
@@ -3103,6 +3173,7 @@ export type Database = {
       };
       show_limit: { Args: never; Returns: number };
       show_trgm: { Args: { "": string }; Returns: string[] };
+      storage_object_referenced: { Args: { key: string }; Returns: boolean };
       uuid_generate_v7: { Args: never; Returns: string };
     };
     Enums: {
