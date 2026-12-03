@@ -3,10 +3,13 @@
 # ==============================================================================
 
 import asyncio
+import base64
 import random
+import ssl
 import time
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
+from functools import lru_cache
 from typing import Any
 from weakref import WeakKeyDictionary
 
@@ -33,9 +36,17 @@ _fallback_slots: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]
 )
 
 
+@lru_cache(maxsize=1)
+def _database_ssl_context(encoded_ca: str) -> ssl.SSLContext:
+    pem = base64.b64decode(encoded_ca, validate=True).decode("ascii")
+    return ssl.create_default_context(cadata=pem)
+
+
 async def _connect(*args: Any, **kwargs: Any) -> asyncpg.Connection:
     started = time.monotonic()
     try:
+        if settings.DATABASE_CA_PEM_BASE64:
+            kwargs["ssl"] = _database_ssl_context(settings.DATABASE_CA_PEM_BASE64)
         return await asyncpg.connect(*args, **kwargs)
     except Exception as exc:
         logger.warning(

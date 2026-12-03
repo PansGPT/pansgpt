@@ -16,7 +16,7 @@ services:
     dockerfilePath: ./Dockerfile
     dockerContext: .
     healthCheckPath: /health/infrastructure
-    autoDeploy: true
+    autoDeploy: false
     envVars:
       - key: OPENROUTER_ZDR_CONFIRMED
         value: "false"
@@ -32,9 +32,19 @@ services:
         value: "false"
       - key: ENVIRONMENT
         value: staging
+      - key: LOCAL_DEV_MODE
+        value: "false"
+      - key: FRONTEND_URL
+        value: https://pansgpt-web.vercel.app
+      - key: ALLOWED_ORIGINS
+        value: '["https://pansgpt-web.vercel.app"]'
       - key: PROJECT_NAME
-        value: PansGPT 2.0 Core Engine (Staging)
+        value: PansGPT 2.0 Core Engine
+      - key: API_V1_PREFIX
+        value: /api/v1
       - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_CA_PEM_BASE64
         sync: false
       - key: SUPABASE_URL
         sync: false
@@ -56,26 +66,42 @@ services:
         value: "1536" # [DIM 1536]
       - key: EMBEDDER_FAKE_MODE # [EMBED FIX]
         value: "false" # [EMBED FIX]
+      - key: VISION_FAKE_MODE
+        value: "false"
       - key: GROQ_API_KEY
         sync: false
       - key: GROQ_FALLBACK_MODEL
         value: openai/gpt-oss-120b
+      - key: GROQ_SECONDARY_MODEL
+        value: qwen/qwen3.8-27b
+      - key: GROQ_EXPANSION_MODEL
+        value: qwen/qwen3.8-27b
       - key: OPENROUTER_API_KEY
         sync: false
       - key: OPENROUTER_FALLBACK_MODEL
         value: nvidia/nemotron-3-ultra-550b-a55b:free
       - key: TAVILY_API_KEY
         sync: false
+      - key: TAVILY_PUBLIC_SEARCH_ALLOWED
+        value: "true"
       - key: REDIS_URL
         sync: false
-      - key: UPSTASH_REDIS_URL
-        sync: false
-      - key: UPSTASH_REDIS_REST_URL
-        sync: false
-      - key: UPSTASH_REDIS_REST_TOKEN
-        sync: false
-      - key: CLOUDFLARE_R2_ACCOUNT_ID
-        sync: false
+      - key: AI_CAPACITY_SCOPE
+        value: pansgpt-staging
+      - key: AI_CAPACITY_ENABLED
+        value: "true"
+      - key: CHAT_ACTION_RATE_LIMIT_ENABLED
+        value: "true"
+      - key: ENABLE_AI
+        value: "true"
+      - key: ENABLE_INGESTION
+        value: "true"
+      - key: ENABLE_QUIZ
+        value: "true"
+      - key: ENABLE_GOVERNANCE
+        value: "true"
+      - key: ENABLE_QUIZ_INVENTORY
+        value: "false"
       - key: CLOUDFLARE_R2_ACCESS_KEY_ID
         sync: false
       - key: CLOUDFLARE_R2_SECRET_ACCESS_KEY
@@ -84,7 +110,11 @@ services:
         sync: false
       - key: CLOUDFLARE_R2_BUCKET_STAGING
         value: pansgpt-library-staging
-      - key: R2_PUBLIC_DOMAIN
+      - key: CLOUDFLARE_R2_CANONICAL_BUCKET
+        value: pansgpt-staging
+      - key: CLOUDFLARE_R2_CANONICAL_ACCESS_KEY_ID
+        sync: false
+      - key: CLOUDFLARE_R2_CANONICAL_SECRET_ACCESS_KEY
         sync: false
       - key: RESEND_API_KEY
         sync: false

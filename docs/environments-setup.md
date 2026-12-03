@@ -6,7 +6,7 @@ Canonical execution order: [build roadmap](build_roadmap.md) and [implementation
 
 | Environment | API                                | Database                                | Workers                                                |
 | ----------- | ---------------------------------- | --------------------------------------- | ------------------------------------------------------ |
-| Development | Local FastAPI                      | Local Supabase CLI/Docker               | Local ARQ during development                           |
+| Development | Local FastAPI                      | Local Supabase or shared staging        | Local ARQ during development                           |
 | Staging     | `pansgpt-api-staging`, Render Free | Supabase project `nrzbjhqtcxlfiyvoeanb` | Actions disposable checks; Oracle worker host deferred |
 | Production  | Provision and verify before launch | Separate hosted Supabase project        | Separate host/configuration before launch              |
 
@@ -24,6 +24,23 @@ The staging database is migrated and verified. The documented custom domains and
 6. Verify the deployed revision and live endpoints. A liveness 200 alone does not establish infrastructure health, provider approval, worker availability or complete product readiness.
 
 [Render's health checks](https://render.com/docs/health-checks) expect a response within five seconds. Independent infrastructure probes run concurrently with four-second bounds and a 30-second cache. `/health/live` stays a lightweight process check. The scheduled availability workflow should keep checking full `/health/ready` and report the privacy hold honestly.
+
+### Render staging configuration checklist
+
+In **`pansgpt-api-staging` → Environment**, use **Add variable → Import from .env** and select the workspace's ignored `apps/api/.env`. Change these four entries before saving.
+
+| Variable             | Render staging value                                    |
+| -------------------- | ------------------------------------------------------- |
+| `ENVIRONMENT`        | `staging`                                               |
+| `FRONTEND_URL`       | `https://pansgpt-web.vercel.app`                        |
+| `ALLOWED_ORIGINS`    | `["https://pansgpt-web.vercel.app"]`                    |
+| `GROQ_ZDR_CONFIRMED` | `false`. The existing attestation applies to local use. |
+
+The shared file supplies staging Supabase, the TLS `REDIS_URL`, the public PostgreSQL CA in `DATABASE_CA_PEM_BASE64`, and both private R2 bindings. The legacy bucket `pansgpt-library-staging` serves remaining legacy keys and authorized cleanup. The canonical bucket `pansgpt-staging` serves migrated references and new documents, Chat attachments and generated artifacts using its separate credential pair. Match `X_API_KEY_WEB` to Vercel's server-side key and keep `LOCAL_DEV_MODE=false`. Local API writes with this file affect staging.
+
+Remove stale Render staging variables if present. These are `UPSTASH_REDIS_URL`, `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `CLOUDFLARE_R2_ACCOUNT_ID`, `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`, `R2_PUBLIC_DOMAIN`, and `CLOUDFLARE_R2_BUCKET_PRODUCTION`. The separate production service can continue using its existing compatibility names.
+
+Use **Save only** before deploying the verified application revision. Existing Blueprint updates do not populate keys marked `sync: false`. Browser uploads require an exact-origin CORS policy on the canonical bucket with `GET` and `PUT`, with `Content-Type` and `If-None-Match` allowed for uploads. [Render environment settings](https://render.com/docs/configure-environment-variables) · [Render Blueprint secrets](https://render.com/docs/blueprint-spec#prompting-for-secret-values) · [R2 bucket CORS](https://developers.cloudflare.com/r2/buckets/cors/)
 
 ## Worker operation
 

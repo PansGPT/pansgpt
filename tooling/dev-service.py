@@ -1,15 +1,14 @@
-"""Start an API service with the same root environment as the quiz worker."""
+"""Start the local API or worker using the API directory's .env."""
 
+import os
 import sys
 from pathlib import Path
 
-from dotenv import load_dotenv
-
 
 def main() -> None:
-    root = Path(__file__).resolve().parents[1]
-    load_dotenv(root / ".env", override=True)
-    sys.path.insert(0, str(root / "apps" / "api"))
+    api_dir = Path(__file__).resolve().parents[1] / "apps" / "api"
+    os.chdir(api_dir)
+    sys.path.insert(0, str(api_dir))
     if sys.argv[1] == "api":
         import uvicorn
 

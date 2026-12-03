@@ -24,7 +24,7 @@ def staging_settings(**overrides: object) -> Settings:
         "SUPABASE_URL": "https://nrzbjhqtcxlfiyvoeanb.supabase.co",
         "SUPABASE_ANON_KEY": "offline-key",
         "SUPABASE_SERVICE_ROLE_KEY": "offline-key",
-        "UPSTASH_REDIS_URL": "rediss://offline@redis.invalid:6379",
+        "REDIS_URL": "rediss://offline@redis.invalid:6379",
         "CLOUDFLARE_R2_BUCKET_STAGING": "pansgpt-library-staging",
         **{f"{provider}_ZDR_CONFIRMED": False for provider in verify_batch.PROVIDERS},
         **{
@@ -52,7 +52,7 @@ def staging_settings(**overrides: object) -> Settings:
         {"DATABASE_URL": "postgresql://postgres.other@aws-1-eu-west-1.pooler.supabase.com/db"},
         {"DATABASE_URL": "postgresql://postgres.nrzbjhqtcxlfiyvoeanb@pooler.supabase.com.evil/db"},
         {"CLOUDFLARE_R2_BUCKET_STAGING": "pansgpt-library-production"},
-        {"UPSTASH_REDIS_URL": "redis://redis.invalid"},
+        {"REDIS_URL": "redis://redis.invalid"},
         {"ENABLE_AI": True},
         {"ENABLE_INGESTION": True},
         {"LOCAL_DEV_MODE": True},

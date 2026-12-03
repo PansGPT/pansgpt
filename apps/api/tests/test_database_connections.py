@@ -73,6 +73,24 @@ async def test_unpooled_connection_has_bounded_handshake_and_query_timeouts(monk
     connection.close.assert_awaited_once()
 
 
+async def test_database_connection_uses_portable_ca_and_hostname_verification(monkeypatch):
+    context = database.ssl.create_default_context()
+    create_context = MagicMock(return_value=context)
+    connect = AsyncMock()
+    monkeypatch.setattr(settings, "DATABASE_CA_PEM_BASE64", "cHVibGljIGNlcnRpZmljYXRl")
+    monkeypatch.setattr(database.ssl, "create_default_context", create_context)
+    monkeypatch.setattr(database.asyncpg, "connect", connect)
+    database._database_ssl_context.cache_clear()
+    try:
+        await database._connect("synthetic-dsn")
+        await database._connect("synthetic-dsn")
+        create_context.assert_called_once_with(cadata="public certificate")
+        assert connect.await_args.kwargs["ssl"] is context
+        assert context.check_hostname and context.verify_mode == database.ssl.CERT_REQUIRED
+    finally:
+        database._database_ssl_context.cache_clear()
+
+
 async def test_failed_library_query_releases_pool_connection(client, tenant_state, monkeypatch):
     connection = AsyncMock()
     monkeypatch.setattr("app.routers.library.require_db_connection", database.require_db_connection)

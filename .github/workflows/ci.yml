@@ -54,7 +54,7 @@ jobs:
       SUPABASE_ANON_KEY: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.dummy"
       SUPABASE_SERVICE_ROLE_KEY: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.dummy"
       GEMINI_API_KEY: "dummy_gemini_key_for_offline_ci"
-      CLOUDFLARE_R2_ACCOUNT_ID: "dummy_account"
+      CLOUDFLARE_R2_ENDPOINT: "https://synthetic.r2.cloudflarestorage.com"
       CLOUDFLARE_R2_ACCESS_KEY_ID: "dummy_key"
       CLOUDFLARE_R2_SECRET_ACCESS_KEY: "dummy_secret"
       CLOUDFLARE_R2_BUCKET_STAGING: "pansgpt-library-staging"

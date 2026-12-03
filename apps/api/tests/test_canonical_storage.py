@@ -6,7 +6,7 @@ from uuid import uuid4
 import pytest
 from botocore.exceptions import ClientError
 
-from app.core.config import settings
+from app.core.config import Settings, settings
 from app.engines.storage import R2StorageEngine
 from app.engines.storage_keys import (
     artifact_key,
@@ -48,6 +48,51 @@ def test_bucket_routing_keeps_legacy_addresses_and_requires_explicit_cutover(mon
     monkeypatch.setattr(settings, "CLOUDFLARE_R2_CANONICAL_SECRET_ACCESS_KEY", "synthetic")
     assert engine.bucket_for_key(canonical) == "pansgpt-staging"
     assert engine.bucket_for_key(legacy) == settings.r2_bucket_name
+
+
+def shared_staging_settings(**overrides):
+    values = {
+        "CLOUDFLARE_R2_ENDPOINT": "https://synthetic.r2.cloudflarestorage.com",
+        "CLOUDFLARE_R2_ACCESS_KEY_ID": "legacy-key",
+        "CLOUDFLARE_R2_SECRET_ACCESS_KEY": "legacy-secret",
+        "CLOUDFLARE_R2_CANONICAL_BUCKET": "pansgpt-staging",
+        "CLOUDFLARE_R2_CANONICAL_ACCESS_KEY_ID": "canonical-key",
+        "CLOUDFLARE_R2_CANONICAL_SECRET_ACCESS_KEY": "canonical-secret",
+        **overrides,
+    }
+    return Settings(_env_file=None, **values)
+
+
+def test_development_routes_shared_storage_with_real_auth(monkeypatch):
+    from app.engines import storage
+
+    config = shared_staging_settings()
+    monkeypatch.setattr(storage, "settings", config)
+    engine = R2StorageEngine()
+    canonical = document_key(uuid4(), uuid4(), "pdf")
+    assert engine.bucket_for_key(canonical) == "pansgpt-staging"
+    assert engine.bucket_for_key("universities/synthetic/original.pdf") == "pansgpt-library-staging"
+    assert config.local_dev_enabled is False
+
+
+@pytest.mark.parametrize(
+    ("overrides", "error"),
+    [
+        ({"LOCAL_DEV_MODE": True}, "real auth"),
+        ({"CLOUDFLARE_R2_BUCKET_STAGING": "pansgpt-library-production"}, "production R2 bucket"),
+        ({"CLOUDFLARE_R2_CANONICAL_BUCKET": "pansgpt-production"}, "configured environment"),
+        ({"ENVIRONMENT": "production"}, "configured environment"),
+        (
+            {"CLOUDFLARE_R2_CANONICAL_SECRET_ACCESS_KEY": "legacy-secret"},
+            "bucket-scoped credential",
+        ),
+        ({"CLOUDFLARE_R2_CANONICAL_BUCKET": ""}, "require a canonical bucket name"),
+        ({"CLOUDFLARE_R2_ENDPOINT": "http://synthetic.r2.cloudflarestorage.com"}, "private S3"),
+    ],
+)
+def test_shared_storage_rejects_unsafe_configuration(overrides, error):
+    with pytest.raises(ValueError, match=error):
+        shared_staging_settings(**overrides)
 
 
 class Bucket:

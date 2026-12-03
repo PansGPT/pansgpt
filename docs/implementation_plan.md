@@ -820,16 +820,18 @@ SUPABASE_JWT_SECRET=YOUR_SUPABASE_JWT_SECRET
 
 # Database & Supabase
 DATABASE_URL=postgresql://postgres:postgres@localhost:54322/postgres
+# Shared staging uses DATABASE_CA_PEM_BASE64 for its verified public database CA.
 SUPABASE_URL=http://localhost:54321
 SUPABASE_ANON_KEY=YOUR_SUPABASE_ANON_KEY
 SUPABASE_SERVICE_ROLE_KEY=YOUR_SUPABASE_SERVICE_ROLE_KEY
 
-# Cloudflare R2
-R2_ACCOUNT_ID=YOUR_R2_ACCOUNT_ID
-R2_ACCESS_KEY_ID=YOUR_R2_ACCESS_KEY_ID
-R2_SECRET_ACCESS_KEY=YOUR_R2_SECRET_ACCESS_KEY
-R2_BUCKET_NAME=pansgpt-documents-staging
-R2_PUBLIC_DOMAIN=https://documents-staging.pansgpt.com
+# Private Cloudflare R2
+CLOUDFLARE_R2_ENDPOINT=https://YOUR_R2_ACCOUNT_ID.r2.cloudflarestorage.com
+CLOUDFLARE_R2_ACCESS_KEY_ID=YOUR_LEGACY_R2_ACCESS_KEY_ID
+CLOUDFLARE_R2_SECRET_ACCESS_KEY=YOUR_LEGACY_R2_SECRET_ACCESS_KEY
+CLOUDFLARE_R2_BUCKET_STAGING=pansgpt-library-staging
+# Development and staging can share the staged bucket pair with separate credentials.
+# See the Render staging configuration checklist in docs/environments-setup.md.
 
 # AI Providers
 GEMINI_API_KEY=YOUR_GOOGLE_AI_STUDIO_API_KEY
@@ -842,8 +844,6 @@ TAVILY_API_KEY=YOUR_TAVILY_API_KEY
 
 # Redis
 REDIS_URL=redis://localhost:6379
-UPSTASH_REDIS_REST_URL=https://YOUR_HOST.upstash.io
-UPSTASH_REDIS_REST_TOKEN=YOUR_UPSTASH_TOKEN
 
 # Transactional Email
 RESEND_API_KEY=re_YOUR_RESEND_KEY

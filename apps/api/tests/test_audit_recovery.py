@@ -438,7 +438,7 @@ async def test_google_retention_exception_allows_ingestion_queue_delivery(monkey
 
     monkeypatch.setattr(settings, "GOOGLE_ZDR_CONFIRMED", False)
     monkeypatch.setattr(settings, "ENABLE_INGESTION", True)
-    monkeypatch.setattr(settings, "UPSTASH_REDIS_URL", "redis://localhost:6379")
+    monkeypatch.setattr(settings, "REDIS_URL", "redis://localhost:6379")
     record = AsyncMock(return_value="durable-request")
     pool = SimpleNamespace(aclose=AsyncMock())
     create = AsyncMock(return_value=pool)

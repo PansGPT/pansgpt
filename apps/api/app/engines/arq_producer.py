@@ -27,7 +27,7 @@ async def dispatch_ingestion_job(document_id: str, storage_key: str, job_id: str
     """Attempt immediate delivery of an already committed outbox job."""
     if not settings.ENABLE_INGESTION or not settings.provider_privacy_allowed("google"):
         return
-    redis_url = settings.UPSTASH_REDIS_URL or settings.REDIS_URL
+    redis_url = settings.redis_connection_url
     if not redis_url or "placeholder" in redis_url.lower() or "test" in redis_url.lower():
         logger.warning(
             "arq_redis_unconfigured_skipping_queue",

@@ -11,8 +11,7 @@ from workers import quiz
 
 @pytest.fixture
 def producer(monkeypatch):
-    monkeypatch.setattr(settings, "UPSTASH_REDIS_URL", "rediss://synthetic.invalid:6379")
-    monkeypatch.setattr(settings, "REDIS_URL", None)
+    monkeypatch.setattr(settings, "REDIS_URL", "rediss://synthetic.invalid:6379")
     client = MagicMock()
     client.aclose = AsyncMock()
     factory = MagicMock(return_value=client)
@@ -91,7 +90,7 @@ async def test_cleanup_failure_does_not_turn_saved_request_into_api_failure(prod
 
 async def test_missing_redis_leaves_durable_reconciliation_as_fallback(producer, monkeypatch):
     client, factory = producer
-    monkeypatch.setattr(settings, "UPSTASH_REDIS_URL", None)
+    monkeypatch.setattr(settings, "REDIS_URL", None)
     await quiz.wake_quiz_worker()
     factory.assert_not_called()
     client.aclose.assert_not_awaited()

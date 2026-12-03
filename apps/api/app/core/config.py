@@ -4,6 +4,7 @@
 # ==============================================================================
 
 from typing import Literal
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, field_validator, model_validator
@@ -92,6 +93,7 @@ class Settings(BaseSettings):
         default=None,
         description="PostgreSQL Connection URL",
     )
+    DATABASE_CA_PEM_BASE64: str | None = None
 
     # Supabase Gateway & Authentication
     SUPABASE_URL: str | None = Field(
@@ -109,7 +111,6 @@ class Settings(BaseSettings):
     ROLE_CACHE_TTL_SECONDS: int = 300
 
     # Cloudflare R2 Document Storage (S3-Compatible)
-    CLOUDFLARE_R2_ACCOUNT_ID: str | None = None
     CLOUDFLARE_R2_ACCESS_KEY_ID: str | None = None
     CLOUDFLARE_R2_SECRET_ACCESS_KEY: str | None = None
     CLOUDFLARE_R2_ENDPOINT: str | None = None
@@ -118,13 +119,17 @@ class Settings(BaseSettings):
     CLOUDFLARE_R2_CANONICAL_BUCKET: Literal["pansgpt-staging", "pansgpt-production"] | None = None
     CLOUDFLARE_R2_CANONICAL_ACCESS_KEY_ID: str | None = None
     CLOUDFLARE_R2_CANONICAL_SECRET_ACCESS_KEY: str | None = None
-    R2_PUBLIC_DOMAIN: str | None = None
 
-    # Backward compatibility aliases
+    # Keep the separate production deployment compatible with its existing inputs.
+    CLOUDFLARE_R2_ACCOUNT_ID: str | None = None
     R2_ACCOUNT_ID: str | None = None
     R2_ACCESS_KEY_ID: str | None = None
     R2_SECRET_ACCESS_KEY: str | None = None
-    R2_BUCKET_NAME: str = "pansgpt-library-staging"
+
+    @field_validator("CLOUDFLARE_R2_CANONICAL_BUCKET", mode="before")
+    @classmethod
+    def normalize_optional_canonical_bucket(cls, value: str | None) -> str | None:
+        return value or None
 
     # LibreOffice Office to PDF Conversion Path  # [OFFICE PDF FIX]
     SOFFICE_PATH: str = ""  # [OFFICE PDF FIX]
@@ -142,32 +147,40 @@ class Settings(BaseSettings):
             expected = (
                 "pansgpt-production" if self.ENVIRONMENT == "production" else "pansgpt-staging"
             )
-            if bucket != expected or self.ENVIRONMENT not in {"production", "staging"}:
+            if bucket != expected:
                 raise ValueError("Canonical R2 bucket must match the configured environment.")
             if not (
                 self.CLOUDFLARE_R2_CANONICAL_ACCESS_KEY_ID
                 and self.CLOUDFLARE_R2_CANONICAL_SECRET_ACCESS_KEY
             ):
                 raise ValueError("A separate canonical R2 credential is required.")
-            if self.CLOUDFLARE_R2_CANONICAL_ACCESS_KEY_ID == self.r2_access_key:
+            if (
+                self.CLOUDFLARE_R2_CANONICAL_ACCESS_KEY_ID == self.r2_access_key
+                or self.CLOUDFLARE_R2_CANONICAL_SECRET_ACCESS_KEY == self.r2_secret_key
+            ):
                 raise ValueError("Canonical storage requires a bucket-scoped credential.")
         return bucket
 
     @property
     def r2_access_key(self) -> str | None:
-        return self.CLOUDFLARE_R2_ACCESS_KEY_ID or self.R2_ACCESS_KEY_ID
+        return self.CLOUDFLARE_R2_ACCESS_KEY_ID or (
+            self.R2_ACCESS_KEY_ID if self.ENVIRONMENT == "production" else None
+        )
 
     @property
     def r2_secret_key(self) -> str | None:
-        return self.CLOUDFLARE_R2_SECRET_ACCESS_KEY or self.R2_SECRET_ACCESS_KEY
+        return self.CLOUDFLARE_R2_SECRET_ACCESS_KEY or (
+            self.R2_SECRET_ACCESS_KEY if self.ENVIRONMENT == "production" else None
+        )
 
     @property
     def r2_endpoint_url(self) -> str | None:
         if self.CLOUDFLARE_R2_ENDPOINT:
             return self.CLOUDFLARE_R2_ENDPOINT
-        acc_id = self.CLOUDFLARE_R2_ACCOUNT_ID or self.R2_ACCOUNT_ID
-        if acc_id:
-            return f"https://{acc_id}.r2.cloudflarestorage.com"
+        if self.ENVIRONMENT == "production":
+            account_id = self.CLOUDFLARE_R2_ACCOUNT_ID or self.R2_ACCOUNT_ID
+            if account_id:
+                return f"https://{account_id}.r2.cloudflarestorage.com"
         return None
 
     # Client Application Secret Headers (x-api-key)
@@ -314,14 +327,14 @@ class Settings(BaseSettings):
     TAVILY_API_KEY: str | None = None
 
     # Cache & Background Workers (Upstash Redis)
-    UPSTASH_REDIS_URL: str | None = None
     REDIS_URL: str | None = None
-    UPSTASH_REDIS_REST_URL: str | None = None
-    UPSTASH_REDIS_REST_TOKEN: str | None = None
+    UPSTASH_REDIS_URL: str | None = None  # Existing production input.
 
     @property
     def redis_connection_url(self) -> str | None:
-        return self.UPSTASH_REDIS_URL or self.REDIS_URL
+        if self.ENVIRONMENT == "production":
+            return self.UPSTASH_REDIS_URL or self.REDIS_URL
+        return self.REDIS_URL
 
     # Transactional Email (Resend)
     RESEND_API_KEY: str | None = None
@@ -361,8 +374,45 @@ class Settings(BaseSettings):
     def validate_environment_requirements(self) -> "Settings":
         """Fail-fast validation enforcing mandatory secrets on staging and production."""
         self.validate_local_dev_mode()  # [PRELAUNCH FIX]
-        if self.r2_canonical_bucket == self.r2_bucket_name:
+        canonical_bucket = self.r2_canonical_bucket
+        legacy_bucket = self.r2_bucket_name
+        if self.ENVIRONMENT != "production" and legacy_bucket in {
+            self.CLOUDFLARE_R2_BUCKET_PRODUCTION,
+            "pansgpt-library-production",
+            "pansgpt-production",
+        }:
+            raise ValueError("Development and staging cannot select a production R2 bucket.")
+        if canonical_bucket == legacy_bucket:
             raise ValueError("Canonical R2 storage requires a distinct bucket.")
+        if (
+            self.ENVIRONMENT != "production"
+            and not canonical_bucket
+            and (
+                self.CLOUDFLARE_R2_CANONICAL_ACCESS_KEY_ID
+                or self.CLOUDFLARE_R2_CANONICAL_SECRET_ACCESS_KEY
+            )
+        ):
+            raise ValueError("Canonical R2 credentials require a canonical bucket name.")
+        if canonical_bucket and self.ENVIRONMENT != "production":
+            if self.LOCAL_DEV_MODE or legacy_bucket != "pansgpt-library-staging":
+                raise ValueError(
+                    "Shared staging storage requires real auth and the legacy staging bucket."
+                )
+            endpoint = urlsplit(self.r2_endpoint_url or "")
+            if (
+                endpoint.scheme != "https"
+                or not (endpoint.hostname or "").endswith(".r2.cloudflarestorage.com")
+                or endpoint.username is not None
+                or endpoint.port not in {None, 443}
+                or endpoint.path not in {"", "/"}
+                or endpoint.query
+                or endpoint.fragment
+                or not self.r2_access_key
+                or not self.r2_secret_key
+            ):
+                raise ValueError(
+                    "The staging R2 buckets require a private S3 endpoint and both credentials."
+                )
         if self.ENVIRONMENT in ("staging", "production"):
             missing = []
             for field_name in (
@@ -381,11 +431,13 @@ class Settings(BaseSettings):
             ):
                 missing.append("AI provider credential")
             if self.ENABLE_INGESTION:
+                if self.ENVIRONMENT == "staging" and not canonical_bucket:
+                    missing.append("CLOUDFLARE_R2_CANONICAL_BUCKET")
                 for name, value in (
                     ("GEMINI_API_KEY", self.GEMINI_API_KEY),
-                    ("R2_ENDPOINT", self.r2_endpoint_url),
-                    ("R2_ACCESS_KEY", self.r2_access_key),
-                    ("R2_SECRET_KEY", self.r2_secret_key),
+                    ("CLOUDFLARE_R2_ENDPOINT", self.r2_endpoint_url),
+                    ("CLOUDFLARE_R2_ACCESS_KEY_ID", self.r2_access_key),
+                    ("CLOUDFLARE_R2_SECRET_ACCESS_KEY", self.r2_secret_key),
                     ("REDIS_URL", self.redis_connection_url),
                 ):
                     if not value or any(
@@ -411,7 +463,11 @@ class Settings(BaseSettings):
         return self
 
     model_config = SettingsConfigDict(
-        env_file=".env", env_file_encoding="utf-8", extra="ignore", case_sensitive=True
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=True,
+        hide_input_in_errors=True,
     )
 
 

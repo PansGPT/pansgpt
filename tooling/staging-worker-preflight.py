@@ -94,11 +94,9 @@ def check_targets(values: dict[str, str], env_dir: Path, redis_host: str) -> lis
     ):
         problems.append("SUPABASE_URL must identify the documented staging project")
 
-    configured = [values[name] for name in ("UPSTASH_REDIS_URL", "REDIS_URL") if values.get(name)]
-    redis = urlsplit(configured[0] if configured else "")
+    redis = urlsplit(values.get("REDIS_URL", ""))
     if (
-        len(configured) != 1
-        or not redis_host.endswith(".upstash.io")
+        not redis_host.endswith(".upstash.io")
         or redis.hostname != redis_host
         or redis.scheme != "rediss"
         or redis.port != 6379
@@ -107,7 +105,7 @@ def check_targets(values: dict[str, str], env_dir: Path, redis_host: str) -> lis
         or not usable_secret(unquote(redis.password or ""))
     ):
         problems.append(
-            "Use one TLS Redis DSN for the dashboard-verified staging-only Upstash database"
+            "Set REDIS_URL to the TLS DSN for the dashboard-verified staging-only Upstash database"
         )
 
     r2 = urlsplit(values.get("CLOUDFLARE_R2_ENDPOINT", ""))
