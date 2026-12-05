@@ -2073,7 +2073,9 @@ test("timeout feedback stays with its response on desktop and mobile", async ({ 
     const response = page.locator('.study-chat-message[data-role="assistant"]').last();
     const error = response.getByRole("alert");
     await expect(error).toHaveText(
-      width < 861 ? "Something went wrong. Try again." : "Something went wrong. Please try again."
+      width < 861
+        ? "Couldn't finish. Try again shortly."
+        : "I couldn't complete that response. Please try again in a moment."
     );
     await expect(response.locator(".study-chat-error-row")).toBeVisible();
     await expect(response.getByRole("button", { name: "Dismiss notice", exact: true })).toHaveCount(
@@ -2140,7 +2142,7 @@ test("general web answers show web references and actionable lookup failures", a
   await page.getByRole("button", { name: "Send message", exact: true }).click();
   const failed = page.locator('.study-chat-message[data-role="assistant"]').last();
   await expect(failed.getByRole("alert")).toHaveText(
-    "Search isn't available for this request. Try again later."
+    "I couldn't access the latest information right now."
   );
   await expect(failed).not.toContainText("not found in your course materials");
   await expect(page.locator(".study-chat-footer").getByRole("alert")).toHaveCount(0);

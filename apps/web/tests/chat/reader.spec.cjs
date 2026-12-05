@@ -1517,7 +1517,9 @@ for (const mobile of [false, true]) {
     await page.getByRole("button", { name: "Send message", exact: true }).click();
     const failed = page.locator('.study-chat-message[data-role="assistant"]').last();
     await expect(failed.getByRole("alert")).toHaveText(
-      mobile ? "Something went wrong. Try again." : "Something went wrong. Please try again."
+      mobile
+        ? "Couldn't finish. Try again shortly."
+        : "I couldn't complete that response. Please try again in a moment."
     );
     await expect(failed).toContainText("Synthetic partial answer.");
     await expect(failed).not.toContainText("internal provider");
@@ -1575,7 +1577,7 @@ test("Retry restores an already saved response without another generation", asyn
     .getByRole("textbox", { name: "Ask about this document" })
     .fill("Synthetic interrupted response");
   await page.getByRole("button", { name: "Send message", exact: true }).click();
-  await expect(page.getByRole("alert")).toHaveText("Something went wrong. Please try again.");
+  await expect(page.getByRole("alert")).toHaveText("The response was interrupted. Try again.");
   await page.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(
     page.getByText("This synthetic passage describes a signal and a response.", { exact: true })

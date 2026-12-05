@@ -25,6 +25,8 @@ const mobileCopy: Record<string, string> = {
     "You're offline. Reconnect to send.",
   "You're offline. Check your connection and try again.": "You're offline. Reconnect to send.",
   "Something went wrong. Please try again.": "Something went wrong. Try again.",
+  "I couldn't complete that response. Please try again in a moment.":
+    "Couldn't finish. Try again shortly.",
   "The response could not be completed. Please try again.": "Couldn't finish. Try again.",
   "This response couldn't finish. Please send a new message.":
     "Couldn't finish. Send a new message.",
