@@ -1,12 +1,20 @@
 diff --git a/rimraf.js b/rimraf.js
 --- a/rimraf.js
 +++ b/rimraf.js
-@@ -103,14 +103,14 @@
+@@ -8,6 +8,7 @@
+   // treat glob as optional.
+ }
+ 
++const windowsPathsNoEscape = path.sep === '\\'
+ const defaultGlobOpts = {
+   nosort: true,
+   silent: true
+@@ -103,14 +104,15 @@
      })
    }
  
 -  if (options.disableGlob || !glob.hasMagic(p))
-+  if (options.disableGlob || !glob.hasMagic(p, { magicalBraces: true }))
++  if (options.disableGlob || !glob.hasMagic(p, { magicalBraces: true, windowsPathsNoEscape }))
      return afterGlob(null, [p])
  
    options.lstat(p, (er, stat) => {
@@ -14,16 +22,25 @@ diff --git a/rimraf.js b/rimraf.js
        return afterGlob(null, [p])
  
 -    glob(p, options.glob, afterGlob)
-+    glob.glob(p, options.glob).then(results => afterGlob(null, results), afterGlob)
++    glob.glob(p, { ...options.glob, windowsPathsNoEscape })
++      .then(results => afterGlob(null, results), afterGlob)
    })
  
  }
-@@ -266,7 +266,7 @@
+@@ -266,14 +268,14 @@
  
    let results
  
 -  if (options.disableGlob || !glob.hasMagic(p)) {
-+  if (options.disableGlob || !glob.hasMagic(p, { magicalBraces: true })) {
++  if (options.disableGlob || !glob.hasMagic(p, { magicalBraces: true, windowsPathsNoEscape })) {
      results = [p]
    } else {
      try {
+       options.lstatSync(p)
+       results = [p]
+     } catch (er) {
+-      results = glob.sync(p, options.glob)
++      results = glob.sync(p, { ...options.glob, windowsPathsNoEscape })
+     }
+   }
+ 

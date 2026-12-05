@@ -45,8 +45,8 @@ packageExtensionsChecksum: sha256-J3gwSSWOh5bJ4xLvviO8p1wojiOP6d5YCF3h42ZU+LQ=
 patchedDependencies:
   metro@0.81.5: 609bc27faa53dd5f9a39bf14696ba78be6c2567b53255b6e5322b34882a365d2
   query-string@7.1.3: 26035ca14cc168b9ee3ea4afabacacbd696efdbc92fc6842dad45899287b2003
-  rimraf@2.6.3: 77e757ee74c57f402e6fbe1cc52d8993fd81cdd31810cefe5b5b2eea04cb9f9a
-  rimraf@3.0.2: 9ee0b635692134c092866a32556a40cd484f1b9e88675608e5a22bbf61b48f24
+  rimraf@2.6.3: edf8226dd8a7ebe7047e0ecba40b2ff79ec5fc7524fac8290990229649acc8be
+  rimraf@3.0.2: 2ac837b1cd86ca78a1b17abf07a707026b3cd331b02e9c371990b903b122aea9
   test-exclude@6.0.0: 0441a5b0b36a36817ad90ce8ca86e65cd1fc411bf592b5412728d81cfa1c35d9
 
 importers:
@@ -20283,7 +20283,7 @@ snapshots:
       is-wsl: 2.2.0
       lighthouse-logger: 1.4.2
       mkdirp: 1.0.4
-      rimraf: 3.0.2(patch_hash=9ee0b635692134c092866a32556a40cd484f1b9e88675608e5a22bbf61b48f24)
+      rimraf: 3.0.2(patch_hash=2ac837b1cd86ca78a1b17abf07a707026b3cd331b02e9c371990b903b122aea9)
     transitivePeerDependencies:
       - supports-color
 
@@ -20753,7 +20753,7 @@ snapshots:
       is-path-cwd: 2.2.0
       is-path-inside: 3.0.3
       p-map: 4.0.0
-      rimraf: 3.0.2(patch_hash=9ee0b635692134c092866a32556a40cd484f1b9e88675608e5a22bbf61b48f24)
+      rimraf: 3.0.2(patch_hash=2ac837b1cd86ca78a1b17abf07a707026b3cd331b02e9c371990b903b122aea9)
       slash: 3.0.0
 
   delaunator@5.1.0:
@@ -21689,7 +21689,7 @@ snapshots:
     dependencies:
       flatted: 3.4.4
       keyv: 4.5.4
-      rimraf: 3.0.2(patch_hash=9ee0b635692134c092866a32556a40cd484f1b9e88675608e5a22bbf61b48f24)
+      rimraf: 3.0.2(patch_hash=2ac837b1cd86ca78a1b17abf07a707026b3cd331b02e9c371990b903b122aea9)
 
   flat-cache@4.0.1:
     dependencies:
@@ -24337,11 +24337,11 @@ snapshots:
 
   rfdc@1.4.1: {}
 
-  rimraf@2.6.3(patch_hash=77e757ee74c57f402e6fbe1cc52d8993fd81cdd31810cefe5b5b2eea04cb9f9a):
+  rimraf@2.6.3(patch_hash=edf8226dd8a7ebe7047e0ecba40b2ff79ec5fc7524fac8290990229649acc8be):
     dependencies:
       glob: 14.0.6
 
-  rimraf@3.0.2(patch_hash=9ee0b635692134c092866a32556a40cd484f1b9e88675608e5a22bbf61b48f24):
+  rimraf@3.0.2(patch_hash=2ac837b1cd86ca78a1b17abf07a707026b3cd331b02e9c371990b903b122aea9):
     dependencies:
       glob: 14.0.6
 
@@ -24875,7 +24875,7 @@ snapshots:
 
   temp@0.8.4:
     dependencies:
-      rimraf: 2.6.3(patch_hash=77e757ee74c57f402e6fbe1cc52d8993fd81cdd31810cefe5b5b2eea04cb9f9a)
+      rimraf: 2.6.3(patch_hash=edf8226dd8a7ebe7047e0ecba40b2ff79ec5fc7524fac8290990229649acc8be)
 
   tempy@0.7.1:
     dependencies:
