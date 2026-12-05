@@ -417,6 +417,8 @@ async def provider_budget(
         provider=provider,
         model=model,
         reserved_tokens=reserved,
+        estimated_input_tokens=input_estimate,
+        output_token_allowance=reserved - input_estimate,
         elapsed_ms=round((time.monotonic() - admission_started) * 1000),
     )
     token = active.set(ticket)
@@ -486,6 +488,7 @@ async def provider_budget(
             provider=provider,
             model=model,
             reserved_tokens=reserved,
+            retained_reservation=ticket.actual is None,
             actual_tokens=ticket.actual,
             prompt_tokens=ticket.prompt_tokens,
             completion_tokens=ticket.completion_tokens,

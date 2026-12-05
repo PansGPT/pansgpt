@@ -180,7 +180,7 @@ async def ingest_document_job(  # [OFFICE PDF FIX]
     7. Transitions status to 'completed' (or 'failed' if retries exhausted)
     """
     job_try = ctx.get("job_try", 1) if isinstance(ctx, dict) else 1
-    if not settings.ENABLE_INGESTION or not settings.GOOGLE_ZDR_CONFIRMED:
+    if not settings.ENABLE_INGESTION or not settings.provider_privacy_allowed("google"):
         logger.info("ingestion_blocked_by_privacy_policy", document_id=document_id)
         return False
     logger.info(
@@ -455,7 +455,7 @@ async def describe_document_images_job(  # [IMAGES PHASE]
     raises Retry(defer=300), up to 6 tries.
     """
     job_try = ctx.get("job_try", 1) if isinstance(ctx, dict) else 1  # [IMAGES PHASE]
-    if not settings.ENABLE_INGESTION or not settings.GOOGLE_ZDR_CONFIRMED:
+    if not settings.ENABLE_INGESTION or not settings.provider_privacy_allowed("google"):
         return "blocked"
     logger.info(  # [IMAGES PHASE]
         "worker_starting_describe_images_job",  # [IMAGES PHASE]

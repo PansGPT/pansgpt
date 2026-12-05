@@ -57,6 +57,7 @@ async def routing_completion(
     google_thinking_level: Literal["minimal"] | None = None,
     http_client: httpx.AsyncClient | None = None,
     on_result: Callable[[str], Awaitable[None]] | None = None,
+    on_usage: Callable[[int, int], None] | None = None,
 ) -> str:
     settings.require_provider_privacy(provider)
     if provider == "groq" and model in STRICT_GROQ_MODELS and response_schema is SemanticDecision:
@@ -97,6 +98,7 @@ async def routing_completion(
             structured_schema=structured_schema,
             google_thinking_level=google_thinking_level,
             http_client=http_client,
+            on_usage=on_usage,
         )
         if on_result is not None:
             await on_result(result)
@@ -117,6 +119,7 @@ async def _routing_completion(
     structured_schema: dict[str, object] | None = None,
     google_thinking_level: Literal["minimal"] | None = None,
     http_client: httpx.AsyncClient | None = None,
+    on_usage: Callable[[int, int], None] | None = None,
 ) -> str:
     """JSON is validated by the caller before any content reaches the student."""
     settings.require_provider_privacy(provider)
@@ -150,20 +153,23 @@ async def _routing_completion(
                 ),
             )
             usage = getattr(response, "usage_metadata", None)
+            prompt_tokens = getattr(usage, "prompt_token_count", None)
+            completion_tokens = getattr(usage, "candidates_token_count", None)
+            thinking_tokens = getattr(usage, "thoughts_token_count", None)
             if usage is not None:
                 await observe(
                     {},
-                    getattr(usage, "prompt_token_count", None),
-                    getattr(usage, "candidates_token_count", None),
-                    additional_thinking_tokens=getattr(usage, "thoughts_token_count", None),
+                    prompt_tokens,
+                    completion_tokens,
+                    additional_thinking_tokens=thinking_tokens,
                 )
                 logger.info(
                     "intent_provider_usage",
                     provider=provider,
                     model=model,
-                    prompt_tokens=getattr(usage, "prompt_token_count", None),
-                    completion_tokens=getattr(usage, "candidates_token_count", None),
-                    thinking_tokens=getattr(usage, "thoughts_token_count", None),
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    thinking_tokens=thinking_tokens,
                 )
             # Account for returned usage even when the answer was truncated.
             if not response.candidates or str(response.candidates[0].finish_reason) not in {
@@ -178,6 +184,11 @@ async def _routing_completion(
                     else "NO_CANDIDATES",
                 )
                 raise ValueError("Routing completion did not finish")
+            if on_usage and type(prompt_tokens) is int and type(completion_tokens) is int:
+                on_usage(
+                    prompt_tokens,
+                    completion_tokens + (thinking_tokens if type(thinking_tokens) is int else 0),
+                )
             return response.text or ""
         finally:
             await client.aio.aclose()
@@ -264,8 +275,10 @@ async def _routing_completion(
             "intent_provider_usage",
             provider=provider,
             model=model,
-            prompt_tokens=result.usage.get("prompt_tokens"),
-            completion_tokens=result.usage.get("completion_tokens"),
+            prompt_tokens=input_tokens if type(input_tokens) is int else None,
+            completion_tokens=output_tokens if type(output_tokens) is int else None,
         )
+        if on_usage and type(input_tokens) is int and type(output_tokens) is int:
+            on_usage(input_tokens, output_tokens)
     # Do not log response bodies, requests or provider errors containing user content.
     return result.choices[0].message.content

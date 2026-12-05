@@ -11,7 +11,7 @@ import time
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable  # [CHAT FIX]
 from copy import deepcopy
-from typing import Any
+from typing import Any, Literal
 
 import structlog
 from fastapi import HTTPException
@@ -237,6 +237,8 @@ class MultiTierLlmEngine:
         user_id: str | None = None,
         university_id: str | None = None,
         error_message: str | None = None,
+        *,
+        usage_source: Literal["estimated", "reported"] = "estimated",
     ) -> None:
         """Asynchronously records request execution telemetry in public.ai_telemetry."""
         try:
@@ -260,7 +262,7 @@ class MultiTierLlmEngine:
                         latency_ms, status, error_message, usage_source
                     ) VALUES (
                         $1, $2, $3, $4::ai_provider, $5,
-                        'chat', $6, $7, $8, $9, $10, 'estimated'
+                        'chat', $6, $7, $8, $9, $10, $11
                     );
                 """
                 await conn.execute(
@@ -275,6 +277,7 @@ class MultiTierLlmEngine:
                     latency_ms,
                     clean_status,
                     error_message,
+                    usage_source,
                 )
         except Exception as exc:
             logger.warning("telemetry_record_failed", **error_fields(exc))
@@ -842,14 +845,28 @@ class MultiTierLlmEngine:
                     if self.start_cooldowns.get(model, 0) > time.monotonic():
                         logger.info("model_start_cooldown_active", provider=provider, model=model)
                         continue
-                    if not self._is_live_key(key) or not self.circuits.available(model):
-                        continue
                     if not settings.provider_privacy_allowed(provider):
                         logger.info(
                             "model_candidate_skipped",
                             provider=provider,
                             model=model,
                             reason="privacy_not_verified",
+                        )
+                        continue
+                    if not self._is_live_key(key):
+                        logger.info(
+                            "model_candidate_skipped",
+                            provider=provider,
+                            model=model,
+                            reason="credential_unconfigured",
+                        )
+                        continue
+                    if not self.circuits.available(model):
+                        logger.info(
+                            "model_candidate_skipped",
+                            provider=provider,
+                            model=model,
+                            reason="model_circuit_open",
                         )
                         continue
                     if provider not in family_deadlines:
@@ -867,6 +884,12 @@ class MultiTierLlmEngine:
                     if attempt_deadline - clock() <= min(
                         0.05, settings.CHAT_FIRST_CHUNK_TIMEOUT_S / 10
                     ):
+                        logger.info(
+                            "model_candidate_skipped",
+                            provider=provider,
+                            model=model,
+                            reason="provider_time_budget",
+                        )
                         continue
                     active_provider, active_model = provider, model
                     messages = self._build_provider_messages(

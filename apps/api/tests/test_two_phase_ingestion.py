@@ -662,6 +662,7 @@ async def test_describe_document_images_job_returns_completed(monkeypatch):  # [
     """(a) describe_document_images_job returns 'completed'."""  # [PHASE2 FIX]
     from workers.tasks import describe_document_images_job  # [PHASE2 FIX]
 
+    monkeypatch.setattr(settings, "GOOGLE_ZDR_CONFIRMED", False)
     with patch.object(  # [PHASE2 FIX]
         document_ingestion_engine,  # [PHASE2 FIX]
         "process_pending_images",  # [PHASE2 FIX]

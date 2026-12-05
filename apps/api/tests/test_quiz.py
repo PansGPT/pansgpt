@@ -79,6 +79,18 @@ async def test_configured_secondary_groq_is_tried_before_openrouter(monkeypatch)
     ]
 
 
+async def test_quiz_uses_eligible_groq_before_configured_google(monkeypatch):
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "offline-google-key")
+    monkeypatch.setattr(settings, "GROQ_ZDR_CONFIRMED", True)
+    monkeypatch.setattr(generation, "circuits", generation.ModelCircuits())
+    calls = AsyncMock(return_value=json.dumps({"questions": [generated()]}))
+    monkeypatch.setattr(generation, "routing_completion", calls)
+    result = await generation.complete("Synthetic", {}, generation.QuestionBatch)
+    assert len(result.questions) == 1
+    assert calls.await_count == 1
+    assert calls.await_args.args[:2] == ("groq", settings.GROQ_FALLBACK_MODEL)
+
+
 @pytest.mark.parametrize("partial", [False, True])
 async def test_matrix_quality_controls_fallback_and_preserves_valid_siblings(monkeypatch, partial):
     monkeypatch.setattr(settings, "GEMINI_API_KEY", None)
@@ -535,7 +547,11 @@ async def test_quiz_completion_falls_back_to_compatible_json_and_validates_it(mo
         generation.QuestionBatch,
     )
     assert len(result.questions) == 1
-    assert transport.await_args.args[0] == "groq"
+    assert [call.args[:2] for call in transport.await_args_list] == [
+        ("groq", settings.GROQ_FALLBACK_MODEL),
+        ("google", settings.GEMINI_PRIMARY_MODEL),
+        ("google", settings.GEMINI_SECONDARY_MODEL),
+    ]
     assert transport.await_args.kwargs["constrained_json"] is False
     assert transport.await_args.kwargs["max_output_tokens"] == 3200
 
@@ -627,8 +643,13 @@ async def test_provider_deadlines_and_cooldown_skip_slow_primary(monkeypatch):
         await generation.complete(
             "Synthetic only", {"requested_count": 1}, generation.QuestionBatch
         )
-    assert [c.args[0] for c in calls.await_args_list] == ["google", "google", "groq", "groq"]
-    assert [c.kwargs["timeout_s"] for c in calls.await_args_list] == [30, 30, 12, 12]
+    assert [call.args[:2] for call in calls.await_args_list] == [
+        ("groq", settings.GROQ_FALLBACK_MODEL),
+        ("google", settings.GEMINI_PRIMARY_MODEL),
+        ("google", settings.GEMINI_SECONDARY_MODEL),
+        ("google", settings.GEMINI_SECONDARY_MODEL),
+    ]
+    assert [c.kwargs["timeout_s"] for c in calls.await_args_list] == [12, 30, 30, 30]
     assert all(c.kwargs["google_thinking_level"] == "minimal" for c in calls.await_args_list)
     assert calls.await_args.kwargs["max_output_tokens"] == 856
 
@@ -801,12 +822,12 @@ async def test_invalid_fallback_payload_does_not_inherit_primary_capacity_wait(m
     )
     assert len(result.questions) == 1
     assert [call.args[0] for call in calls.await_args_list] == [
-        "google",
-        "google",
         "groq",
         "google",
         "google",
         "groq",
+        "google",
+        "google",
     ]
 
 
@@ -923,6 +944,7 @@ async def test_provider_structured_rejection_retries_without_model_cooldown(monk
 async def test_secondary_gemma_is_used_before_leaving_google(monkeypatch):
     from app.engines.provider_capacity import CapacityDeferred
 
+    monkeypatch.setattr(settings, "GROQ_ZDR_CONFIRMED", False)
     monkeypatch.setattr(generation, "circuits", generation.ModelCircuits())
     calls = AsyncMock(side_effect=[CapacityDeferred(120), json.dumps({"questions": [generated()]})])
     monkeypatch.setattr(generation, "routing_completion", calls)
@@ -941,10 +963,20 @@ async def test_duplicate_configured_gemma_model_is_not_called_twice(monkeypatch)
 
     monkeypatch.setattr(settings, "GEMINI_SECONDARY_MODEL", settings.GEMINI_PRIMARY_MODEL)
     monkeypatch.setattr(generation, "circuits", generation.ModelCircuits())
-    calls = AsyncMock(side_effect=[CapacityDeferred(120), json.dumps({"questions": [generated()]})])
+    calls = AsyncMock(
+        side_effect=[
+            CapacityDeferred(120),
+            CapacityDeferred(120),
+            json.dumps({"questions": [generated()]}),
+        ]
+    )
     monkeypatch.setattr(generation, "routing_completion", calls)
     await generation.complete("Synthetic", {}, generation.QuestionBatch)
-    assert [call.args[0] for call in calls.await_args_list] == ["google", "groq"]
+    assert [call.args[:2] for call in calls.await_args_list] == [
+        ("groq", settings.GROQ_FALLBACK_MODEL),
+        ("google", settings.GEMINI_PRIMARY_MODEL),
+        ("openrouter", settings.OPENROUTER_FAST_MODEL),
+    ]
 
 
 async def test_course_neutral_prompt_and_batches_cover_separated_sections(monkeypatch):

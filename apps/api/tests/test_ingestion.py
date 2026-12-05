@@ -502,9 +502,10 @@ async def test_worker_claim_and_heartbeat_logic(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_worker_failure_status_transition():
+async def test_worker_failure_status_transition(monkeypatch):
     """Verify worker catches unhandled exceptions and transitions document to failed."""
     doc_id = str(uuid.uuid4())
+    monkeypatch.setattr(settings, "GOOGLE_ZDR_CONFIRMED", False)
     # Mock ingest to raise exception
     with (
         unittest.mock.patch.object(

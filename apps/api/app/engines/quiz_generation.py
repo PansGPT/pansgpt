@@ -109,13 +109,14 @@ async def complete[T: BaseModel](
         raise RuntimeError("Quiz generation is disabled")
     deferred: list[CapacityDeferred] = []
     invalid_payload = False
-    google_models = list(
-        dict.fromkeys([settings.GEMINI_PRIMARY_MODEL, settings.GEMINI_SECONDARY_MODEL])
-    )
-    providers = [("google", model, settings.GEMINI_API_KEY) for model in google_models if model]
-    providers += [
+    providers = [
         ("groq", model, settings.GROQ_API_KEY)
         for model in dict.fromkeys([settings.GROQ_FALLBACK_MODEL, settings.GROQ_SECONDARY_MODEL])
+        if model
+    ]
+    providers += [
+        ("google", model, settings.GEMINI_API_KEY)
+        for model in dict.fromkeys([settings.GEMINI_PRIMARY_MODEL, settings.GEMINI_SECONDARY_MODEL])
         if model
     ]
     providers.append(("openrouter", settings.OPENROUTER_FAST_MODEL, settings.OPENROUTER_API_KEY))
@@ -124,9 +125,29 @@ async def complete[T: BaseModel](
     async with asyncio.timeout(105), provider_slots:
         for provider, model, key in providers:
             circuit = provider + ":" + model
-            if not key or not settings.provider_privacy_allowed(provider):
+            if not settings.provider_privacy_allowed(provider):
+                logger.info(
+                    "quiz_provider_skipped",
+                    provider=provider,
+                    model=model,
+                    reason="privacy_not_confirmed",
+                )
+                continue
+            if not key or not key.strip():
+                logger.info(
+                    "quiz_provider_skipped",
+                    provider=provider,
+                    model=model,
+                    reason="credential_missing",
+                )
                 continue
             if not circuits.available(circuit):
+                logger.info(
+                    "quiz_provider_skipped",
+                    provider=provider,
+                    model=model,
+                    reason="model_circuit_open",
+                )
                 deferred.append(CapacityDeferred(circuits.retry_after(circuit)))
                 continue
             attempt_timeout = 30 if provider == "google" else 12 if provider == "groq" else 6

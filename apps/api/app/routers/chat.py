@@ -847,6 +847,7 @@ async def stream_chat_session(
                 "success",
                 user_id,
                 university_id,
+                usage_source=classification.routing_usage_source,
             )
 
         # 4. RAG Retrieval & Context Assembly (with pronoun and context history resolution)

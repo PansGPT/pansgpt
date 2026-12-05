@@ -95,6 +95,37 @@ async def test_shared_admission_outage_stops_fallbacks_without_poisoning_circuit
     assert engine.circuits.available("groq-primary")
 
 
+async def test_unverified_groq_is_logged_before_google_fallback(router, monkeypatch):
+    engine, completion = router
+    monkeypatch.setattr(settings, "GROQ_ZDR_CONFIRMED", False)
+    logger = MagicMock()
+    monkeypatch.setattr(routing, "logger", logger)
+    result = await engine.classify("Hello")
+    assert result.routing_provider == "google"
+    assert completion.await_count == 1
+    assert completion.await_args.args[:2] == ("google", "google-primary")
+    logger.info.assert_any_call(
+        "intent_provider_skipped",
+        provider="groq",
+        model="groq-primary",
+        reason="privacy_not_confirmed",
+    )
+
+
+async def test_actual_router_usage_is_used_for_the_reused_answer(router):
+    engine, completion = router
+
+    async def report(*args, **kwargs):
+        kwargs["on_usage"](1024, 76)
+        return decision()
+
+    completion.side_effect = report
+    result = await engine.classify("Hello")
+    assert result.direct_answer
+    assert result.routing_usage_source == "reported"
+    assert (result.routing_prompt_tokens, result.routing_completion_tokens) == (1024, 76)
+
+
 async def test_long_selected_history_is_declared_without_sending_hidden_branches(
     router: tuple[IntentClassifier, AsyncMock],
 ) -> None:

@@ -95,6 +95,7 @@ class QueryClassification(BaseModel):
     routing_latency_ms: int = Field(default=0, ge=0)
     routing_prompt_tokens: int = Field(default=0, ge=0)
     routing_completion_tokens: int = Field(default=0, ge=0)
+    routing_usage_source: Literal["estimated", "reported"] = "estimated"
     routing_source: Literal["model", "server_context", "fallback"] = "fallback"
     public_progress: list[PublicProgressLabel] = Field(default_factory=list, max_length=8)
     response_mode: Literal["brief", "extended"] = "brief"

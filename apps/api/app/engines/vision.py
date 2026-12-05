@@ -291,7 +291,15 @@ class VisionAnalysisEngine:
             ("google", self.gemini_key, self._call_google_vision),
             ("openrouter", self.openrouter_key, self._call_openrouter_vision),
         ]:
-            if not self._is_active_key(key) or not settings.provider_privacy_allowed(provider):
+            if not settings.provider_privacy_allowed(provider):
+                logger.info(
+                    "vision_provider_skipped", provider=provider, reason="privacy_not_confirmed"
+                )
+                continue
+            if not self._is_active_key(key):
+                logger.info(
+                    "vision_provider_skipped", provider=provider, reason="credential_unconfigured"
+                )
                 continue
             try:
                 async with asyncio.timeout(settings.VISION_PER_TIER_TIMEOUT_SECONDS):

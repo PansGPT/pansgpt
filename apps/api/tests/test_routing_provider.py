@@ -110,7 +110,11 @@ async def test_google_fallback_finishes_and_closes_its_client(
 
     generate = AsyncMock(
         return_value=SimpleNamespace(
-            text='{"action":"clarify"}', candidates=[SimpleNamespace(finish_reason=finish)]
+            text='{"action":"clarify"}',
+            candidates=[SimpleNamespace(finish_reason=finish)],
+            usage_metadata=SimpleNamespace(
+                prompt_token_count=120, candidates_token_count=20, thoughts_token_count=4
+            ),
         )
     )
     close = AsyncMock()
@@ -123,11 +127,19 @@ async def test_google_fallback_finishes_and_closes_its_client(
         )
 
     monkeypatch.setattr(genai, "Client", make_client)
+    observed = []
+
+    def record_usage(input_tokens: int, output_tokens: int) -> None:
+        observed.append((input_tokens, output_tokens))
+
     if finish == "STOP":
         assert (
-            await routing_completion("google", "fixture", "fixture", "JSON", "Hello")
+            await routing_completion(
+                "google", "fixture", "fixture", "JSON", "Hello", on_usage=record_usage
+            )
             == '{"action":"clarify"}'
         )
+        assert observed == [(120, 24)]
     else:
         with pytest.raises(ValueError, match="did not finish"):
             await routing_completion("google", "fixture", "fixture", "JSON", "Hello")
