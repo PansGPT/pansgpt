@@ -497,10 +497,12 @@ async def test_answerer_can_reassess_evidence_but_cannot_export_course_context(m
             evidence_tools=frozenset({"rag_search", "web_search"}),
             course_code="SYN101",
             public_web_search=True,
+            rag_threshold=0.65,
         )
     ]
     assert [call.args[0] for call in dispatch.await_args_list] == ["rag_search", "web_search"]
     assert dispatch.await_args_list[0].args[1]["course_code"] == "SYN101"
+    assert dispatch.await_args_list[0].kwargs["rag_threshold"] == 0.65
     assert dispatch.await_args_list[1].kwargs["public_web_search"] is False
     citations = [
         item for event, data, _ in events if event == "evidence_citations" for item in data

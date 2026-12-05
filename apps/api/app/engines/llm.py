@@ -436,6 +436,7 @@ class MultiTierLlmEngine:
         evidence_tools: frozenset[str] | None = None,
         course_code: str | None = None,
         prior_image_ids: frozenset[str] = frozenset(),
+        rag_threshold: float = 0.25,
     ) -> AsyncGenerator[tuple[str, Any, str], None]:  # [CHAT FIX]
         attempt_state = {"model": "unknown"}  # [CHAT FIX]
         if deadline is None:
@@ -466,6 +467,7 @@ class MultiTierLlmEngine:
                     evidence_tools=evidence_tools,
                     course_code=course_code,
                     prior_image_ids=prior_image_ids,
+                    rag_threshold=rag_threshold,
                     deadline=deadline,
                 ):  # [CHAT FIX]
                     yield event  # [CHAT FIX]
@@ -694,6 +696,7 @@ class MultiTierLlmEngine:
         evidence_tools: frozenset[str] | None = None,
         course_code: str | None = None,
         prior_image_ids: frozenset[str] = frozenset(),
+        rag_threshold: float = 0.25,
     ) -> AsyncGenerator[tuple[str, Any, str], None]:
         """
         Multi-turn Agentic Chat Streamer (max 5 turns):
@@ -1388,6 +1391,7 @@ class MultiTierLlmEngine:
                                 current_information=current_information
                                 or t_args.get("current_information") is True,
                                 document_id=document_id,
+                                rag_threshold=rag_threshold,
                             )
                             deck_sources = merge_presentation_sources(
                                 deck_sources, t_name, tool_res

@@ -145,6 +145,7 @@ class ToolExecutionEngine:
         user_id: str | None = None,
         role: str = "student",
         levels: list[str] | None = None,
+        match_threshold: float = 0.25,
     ) -> dict[str, Any]:
         """Executes 3-pool hybrid RAG search against course notes."""
         context, citations = await rag_engine.retrieve_context(
@@ -153,6 +154,7 @@ class ToolExecutionEngine:
             university_id=university_id,
             course_code=course_code,
             match_count=min(max(match_count, 1), 8),
+            match_threshold=match_threshold,
             user_id=user_id,
             role=role,
             expand_siblings=True,
@@ -295,6 +297,7 @@ class ToolExecutionEngine:
         public_web_search: bool = False,
         current_information: bool = False,
         document_id: str | None = None,
+        rag_threshold: float = 0.25,
     ) -> dict[str, Any]:
         """Dispatches an agentic function tool call by name."""
         public_tool = (
@@ -323,6 +326,7 @@ class ToolExecutionEngine:
                     user_id=user_id,
                     role=role,
                     levels=levels,
+                    match_threshold=rag_threshold,
                 )
             elif tool_name == "read_document":
                 return await self.execute_read_document(

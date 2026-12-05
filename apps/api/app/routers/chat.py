@@ -1166,6 +1166,7 @@ async def stream_chat_session(
                     evidence_tools=evidence_tools,
                     course_code=payload.course_code,
                     prior_image_ids=prior_image_ids,
+                    rag_threshold=governance_policy.rag_threshold,
                     deadline=generation_deadline,
                 ),
                 governance_policy.temperature,
