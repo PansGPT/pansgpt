@@ -1,0 +1,23 @@
+diff --git a/index.js b/index.js
+--- a/index.js
++++ b/index.js
+@@ -1,8 +1,7 @@
+ 'use strict';
+ 
+ const path = require('path');
+-const { promisify } = require('util');
+-const glob = promisify(require('glob'));
++const { glob, globSync } = require('glob');
+ const minimatch = require('minimatch');
+ const { defaults } = require('@istanbuljs/schema');
+ const isOutsideDir = require('./is-outside-dir');
+@@ -112,8 +111,7 @@
+             globOptions.ignore = this.exclude;
+         }
+ 
+-        return glob
+-            .sync(globPatterns, globOptions)
++        return globSync(globPatterns, globOptions)
+             .filter(file => this.shouldInstrument(path.resolve(cwd, file)));
+     }
+ 
