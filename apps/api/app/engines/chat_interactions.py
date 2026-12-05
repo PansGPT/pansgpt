@@ -38,6 +38,18 @@ def active_path(rows: list[dict[str, Any]], head: str | None) -> list[dict[str, 
     return list(reversed(path))
 
 
+def contains_private_sources(path: list[dict[str, Any]]) -> bool:
+    for row in path:
+        if row.get("extracted_image_text"):
+            return True
+        citations = row.get("citations")
+        if isinstance(citations, str):
+            citations = json.loads(citations)
+        if citations and any(item.get("source_type") != "web" for item in citations):
+            return True
+    return False
+
+
 async def select_path(conn: Any, session_id: str, head: str) -> None:
     """Caller holds the session lock. Every ancestor is restricted to this session."""
     await conn.execute(
@@ -67,6 +79,9 @@ class ChatTurn:
     attachments: list[dict[str, Any]]
     regenerate: bool
     context: ChatMessageContext = field(default_factory=ChatMessageContext)
+    prior_source: str = ""
+    prior_attachments: list[dict[str, Any]] = field(default_factory=list)
+    private_history: bool = False
 
 
 async def prepare_turn(session_id: str, payload: StreamChatRequest, user: UserContext) -> ChatTurn:
@@ -223,6 +238,34 @@ async def prepare_turn(session_id: str, payload: StreamChatRequest, user: UserCo
                         413,
                         "Combined attachment text exceeds 50,000 characters. Attach fewer files.",
                     )
+            # Carry one bounded, selected-branch source observation separately
+            # from the dialogue. Revalidate its original attachments before use.
+            prior_source = ""
+            prior_attachments: list[dict[str, Any]] = []
+            prior_with_source = next(
+                (row for row in reversed(path[-30:]) if row.get("extracted_image_text")), None
+            )
+            if prior_with_source and not attachments:
+                metadata = prior_with_source.get("image_metadata") or {}
+                if isinstance(metadata, str):
+                    metadata = json.loads(metadata)
+                source_ids = (
+                    metadata.get("attachment_ids", []) if isinstance(metadata, dict) else []
+                )
+                if source_ids:
+                    prior_attachments = [
+                        dict(row)
+                        for row in await conn.fetch(
+                            """SELECT id,content_type,extracted_text FROM public.chat_attachments
+                            WHERE session_id=$1 AND user_id=$2 AND id=ANY($3::uuid[])""",
+                            identifier(session_id),
+                            user.id,
+                            [identifier(value) for value in source_ids],
+                        )
+                    ]
+                    if len(prior_attachments) == len(source_ids):
+                        prior_source = prior_with_source["extracted_image_text"][:2400]
+            private_history = contains_private_sources(path)
             await conn.execute(
                 "UPDATE public.chat_sessions SET active_run_id=$2, active_run_started_at=now(), archived_at=NULL WHERE id=$1",
                 identifier(session_id),
@@ -237,13 +280,16 @@ async def prepare_turn(session_id: str, payload: StreamChatRequest, user: UserCo
         [
             {
                 "role": str(row["role"]),
-                "content": row["content"] + (row.get("extracted_image_text") or ""),
+                "content": row["content"],
             }
             for row in path[-30:]
         ],
         attachments,
         bool(payload.regenerate_message_id),
         context,
+        prior_source,
+        prior_attachments,
+        private_history,
     )
 
 

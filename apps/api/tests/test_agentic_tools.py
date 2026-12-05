@@ -455,6 +455,60 @@ async def test_grounded_chat_prefers_groq_when_both_providers_are_eligible(monke
     google.assert_not_awaited()
 
 
+async def test_answerer_can_reassess_evidence_but_cannot_export_course_context(monkeypatch):
+    engine = MultiTierLlmEngine()
+    monkeypatch.setattr(engine, "groq_key", "live-groq-key")
+    course_citation = {
+        "source_type": "document",
+        "title": "Synthetic course notes",
+        "snippet": "Course evidence",
+    }
+    dispatch = unittest.mock.AsyncMock(
+        side_effect=[
+            {"found_chunks": 1, "context": "Course evidence", "citations": [course_citation]},
+            {"status": "privacy_blocked"},
+        ]
+    )
+    monkeypatch.setattr(tool_engine, "dispatch_tool", dispatch)
+    course_call = {
+        "id": "lookup-1",
+        "name": "rag_search",
+        "arguments": {"query": "How does the course explain this?", "course_code": "OTHER"},
+    }
+    web_call = {
+        "id": "lookup-2",
+        "name": "web_search",
+        "arguments": {"query": "Check the external evidence", "public_query": True},
+    }
+
+    async def answer():
+        yield "The course explains the mechanism. I could not independently verify the claim."
+
+    model = unittest.mock.AsyncMock(
+        side_effect=[([course_call], None), ([web_call], None), ([], answer())]
+    )
+    monkeypatch.setattr(engine, "_call_groq_turn", model)
+    events = [
+        event
+        async for event in engine.stream_agentic_chat(
+            system_prompt="Explain what the evidence supports.",
+            user_message="How does this fit with what we learned?",
+            enable_tools=False,
+            evidence_tools=frozenset({"rag_search", "web_search"}),
+            course_code="SYN101",
+            public_web_search=True,
+        )
+    ]
+    assert [call.args[0] for call in dispatch.await_args_list] == ["rag_search", "web_search"]
+    assert dispatch.await_args_list[0].args[1]["course_code"] == "SYN101"
+    assert dispatch.await_args_list[1].kwargs["public_web_search"] is False
+    citations = [
+        item for event, data, _ in events if event == "evidence_citations" for item in data
+    ]
+    assert [citation.title for citation in citations] == ["Synthetic course notes"]
+    assert any(event == "text_chunk" and "verify" in data["token"] for event, data, _ in events)
+
+
 # ------------------------------------------------------------------------------
 # 11. Multi-Tenant Cross-University Isolation Test
 # ------------------------------------------------------------------------------

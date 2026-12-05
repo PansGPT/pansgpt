@@ -183,9 +183,8 @@ class ToolExecutionEngine:
         async with get_db_connection() as conn:
             if not conn:
                 return {
-                    "title": "Document Excerpt",
-                    "content": "Database unreachable in offline mode. Document preview unavailable.",
-                    "pages": 0,
+                    "status": "error",
+                    "error": "I couldn't read the document right now. Try again.",
                 }
 
             doc_row = await conn.fetchrow(
@@ -194,7 +193,7 @@ class ToolExecutionEngine:
                 uuid.UUID(university_id),  # [TENANT FIX]
             )
             if not doc_row:
-                return {"error": f"Document {document_id} not found."}
+                return {"status": "error", "error": "I couldn't access the selected document."}
 
             if page_number is not None:
                 chunk_rows = await conn.fetch(
@@ -259,7 +258,7 @@ class ToolExecutionEngine:
         university_id: str | None,
         session_id: str | None,
     ) -> dict[str, object]:
-        from app.engines.chat_images import analyze_image, owned_image
+        from app.engines.chat_images import UnreadableImage, analyze_image, owned_image
 
         if not user_id or not university_id or not session_id:
             return {
@@ -271,6 +270,11 @@ class ToolExecutionEngine:
                 image = await owned_image(attachment_id, session_id, user_id, university_id)
                 analysis = await analyze_image(image, prompt, session_id, user_id, university_id)
             return {"status": "success", "attachment_id": attachment_id, "analysis": analysis}
+        except UnreadableImage:
+            return {
+                "status": "error",
+                "error": "I couldn't read this file. Please try uploading it again.",
+            }
         except Exception as exc:
             logger.warning("chat_image_tool_failed", **error_fields(exc))
             return {

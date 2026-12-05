@@ -23,6 +23,8 @@ from app.models.reader import ReaderSnipOrigin
 from app.routers import chat
 from app.routers import chat_interactions as routes
 from tests.conftest import TenantTestState
+from tests.test_intent_classifier import decision
+from tests.test_semantic_routing_api import semantic_router
 
 
 def png(size: tuple[int, int] = (80, 40)) -> bytes:
@@ -274,6 +276,9 @@ async def test_question_aware_image_context_is_used_at_send_without_forced_rag(
     monkeypatch.setattr(chat, "release_turn", AsyncMock())
     inference = AsyncMock(return_value="The arrow is labelled Sample B.")
     monkeypatch.setattr(chat, "analyze_image", inference)
+    routing = semantic_router(
+        monkeypatch, decision(action="grounded", intent="uncertain", confidence=0.0, answer="")
+    )
     response = await client.post(
         f"/api/v1/ai/chat/sessions/{session}/stream",
         json={"message": turn.prompt, "attachment_ids": [row["id"]]},
@@ -281,8 +286,47 @@ async def test_question_aware_image_context_is_used_at_send_without_forced_rag(
     assert response.status_code == 200 and "analysing_image" in response.text
     assert inference.call_args.args[1] == turn.prompt
     tenant_state.retrieval.assert_not_awaited()
+    assert "Sample B" in routing.call_args.args[4]
     assert "Sample B" in tenant_state.ai.call_args.kwargs["system_prompt"]
     assert tenant_state.ai.call_args.kwargs["session_id"] == session
+
+
+async def test_followup_reuses_owned_observations_without_sending_private_text_to_search(
+    client: AsyncClient, tenant_state: TenantTestState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session, source = image_record(tenant_state)
+    turn = ChatTurn(
+        str(uuid.uuid4()),
+        str(uuid.uuid4()),
+        str(uuid.uuid4()),
+        None,
+        "How sure are we about the graphic?",
+        [{"role": "assistant", "content": "We were discussing the graphic."}],
+        [],
+        False,
+        prior_source="The graphic claims the observatory opened in 1892.",
+        prior_attachments=[source],
+        private_history=True,
+    )
+    monkeypatch.setattr(chat, "prepare_turn", AsyncMock(return_value=turn))
+    monkeypatch.setattr(chat, "release_turn", AsyncMock())
+    monkeypatch.setattr(settings, "TAVILY_ZDR_CONFIRMED", False)
+    monkeypatch.setattr(settings, "TAVILY_PUBLIC_SEARCH_ALLOWED", True)
+    vision_attempt = AsyncMock()
+    monkeypatch.setattr(chat, "analyze_image", vision_attempt)
+    routing = semantic_router(
+        monkeypatch,
+        decision(action="grounded", intent="uncertain", answer="", confidence=0.0),
+    )
+    await client.post(f"/api/v1/ai/chat/sessions/{session}/stream", json={"message": turn.prompt})
+    vision_attempt.assert_not_awaited()
+    assert "1892" in routing.call_args.args[4]
+    generation = tenant_state.ai.call_args.kwargs
+    assert generation["system_prompt"].count("1892") == 1
+    assert "web_search" not in generation["evidence_tools"]
+    assert "vision_analyze" in generation["evidence_tools"]
+    assert generation["prior_image_ids"] == {str(source["id"])}
+    assert generation["public_web_search"] is False
 
 
 async def test_bound_study_chat_analyses_owned_snip_without_losing_document_scope(

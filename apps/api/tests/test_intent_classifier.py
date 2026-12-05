@@ -95,6 +95,28 @@ async def test_shared_admission_outage_stops_fallbacks_without_poisoning_circuit
     assert engine.circuits.available("groq-primary")
 
 
+async def test_routing_revisits_only_the_model_whose_capacity_returns(router, monkeypatch):
+    from app.engines.provider_capacity import CapacityDeferred
+
+    engine, completion = router
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "")
+    monkeypatch.setattr(settings, "OPENROUTER_API_KEY", "")
+    completion.side_effect = [
+        CapacityDeferred(1, "provider_capacity"),
+        CapacityDeferred(45, "provider_rate_limit"),
+        decision(),
+    ]
+    result = await engine.classify(
+        "Can we get started?", request_deadline=asyncio.get_running_loop().time() + 5
+    )
+    assert result.routing_model == "groq-primary" and result.direct_answer
+    assert [call.args[1] for call in completion.await_args_list] == [
+        "groq-primary",
+        "groq-secondary",
+        "groq-primary",
+    ]
+
+
 async def test_unverified_groq_is_logged_before_google_fallback(router, monkeypatch):
     engine, completion = router
     monkeypatch.setattr(settings, "GROQ_ZDR_CONFIRMED", False)
@@ -124,6 +146,22 @@ async def test_actual_router_usage_is_used_for_the_reused_answer(router):
     assert result.direct_answer
     assert result.routing_usage_source == "reported"
     assert (result.routing_prompt_tokens, result.routing_completion_tokens) == (1024, 76)
+
+
+async def test_current_public_evidence_can_be_combined_with_requested_course_material(router):
+    engine, completion = router
+    completion.return_value = decision(
+        action="grounded",
+        intent="general_assistance",
+        evidence_source="course_and_web",
+        current_information=True,
+        public_search_query=True,
+        retrieval_query="Current public hand-hygiene guidance",
+        answer="",
+    )
+    result = await engine.classify("Compare the course protocol with today's guidance.")
+    assert result.requires_rag and result.requires_web
+    assert result.direct_answer is None
 
 
 async def test_long_selected_history_is_declared_without_sending_hidden_branches(
@@ -277,7 +315,9 @@ async def test_low_confidence_routes_conservatively_and_ambiguity_can_ask_clarif
     completion.return_value = decision(confidence=0.4)
     result = await engine.classify("That one please")
     assert not result.requires_rag and result.direct_answer is None
-    assert result.routing_source == "fallback"
+    assert result.routing_source == "model" and result.route == RouteType.COMPLEX_PATH
+    assert result.intent.value == "uncertain"
+    completion.assert_awaited_once()
     completion.return_value = decision(
         action="clarify", intent="uncertain", answer="Which topic do you mean?"
     )

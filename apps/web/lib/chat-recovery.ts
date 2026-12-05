@@ -30,9 +30,28 @@ export function publicFailure(
   if (code === "CONTEXT_TOO_LARGE")
     return result("Try a shorter message or start a new chat.", "edit");
   if (code === "REQUEST_BUDGET_EXCEEDED")
+    return result("Try a narrower question or select less source material.", "edit");
+  if (code === "CONNECTION_ENDED")
+    return result("The response was interrupted. Try again.", "retry", true);
+  if (code === "AI_CAPACITY_UNAVAILABLE" || code === "AI_ROUTING_UNAVAILABLE" || code === "TIMEOUT")
     return result(
-      "This request exceeds the current AI capacity. Try a narrower question or select less source material.",
-      "edit"
+      "I couldn't complete that response. Please try again in a moment.",
+      "retry",
+      true
+    );
+  if (code === "IMAGE_UNREADABLE" || (context === "upload" && (code === "415" || code === "422")))
+    return result("I couldn't read this file. Please try uploading it again.", "edit");
+  if (code === "IMAGE_ANALYSIS_UNAVAILABLE")
+    return result("I couldn't analyse the image right now. Try again in a moment.", "retry", true);
+  if (code === "WEB_SEARCH_PRIVACY_BLOCKED" || code === "WEB_SEARCH_SENSITIVE_QUERY")
+    return result("I can search for a public topic without private details.", "edit");
+  if (code === "WEB_SEARCH_EMPTY")
+    return result("I couldn't verify that from the sources I found.", "retry", true);
+  if (code.startsWith("WEB_SEARCH_") && code !== "WEB_SEARCH_QUOTA_EXCEEDED")
+    return result(
+      "I couldn't access the latest information right now.",
+      retryable ? "retry" : "review",
+      retryable
     );
   if (code === "401" || text.includes("token has expired") || text.includes("sign in again"))
     return result("Your session has expired. Sign in again to continue.", "sign_in");
@@ -75,16 +94,9 @@ export function publicFailure(
       "edit"
     );
   if (code === "415" || code === "422")
-    return result(
-      context === "upload"
-        ? "This file couldn't be read. Choose a supported file up to 10 MB."
-        : "Check your message and attachments, then try again.",
-      "edit"
-    );
+    return result("Check your message and attachments, then try again.", "edit");
   if (code === "404")
     return result("This item is no longer available or you don't have access to it.", "review");
-  if (code.startsWith("WEB_SEARCH_") && /DISABLED|CONFIGURED|TOOLS_DISABLED/.test(code))
-    return result("Search isn't available for this request. Try again later.", "review");
   if (code === "409")
     return result("This chat has changed. Reopen it before trying again.", "review");
   const labels: Partial<Record<FailureContext, string>> = {

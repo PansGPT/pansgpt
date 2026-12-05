@@ -67,7 +67,12 @@ async function setup(page) {
         const data = { call_id: "synthetic-search", tool_name: toolName, arguments: {} };
         run.tools = [{ ...data, status: "success" }];
         run.tool_started = true;
-        run.retry_blocked = !["rag_search", "web_search", "read_document"].includes(toolName);
+        run.retry_blocked = ![
+          "rag_search",
+          "web_search",
+          "read_document",
+          "vision_analyze",
+        ].includes(toolName);
         run.status = "error";
         run.error_code = "PROVIDER_ERROR";
         const question = state.messages[id].find((item) => item.id === run.user_message_id);

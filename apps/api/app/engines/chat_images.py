@@ -18,6 +18,10 @@ from app.engines.vision import sniff_image_mime_type, vision_engine
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 
 
+class UnreadableImage(ValueError):
+    """Owned image bytes could not be decoded."""
+
+
 def image_pixels(
     data: bytes, *, preview: bool = False, expanded: bool = False, for_storage: bool = False
 ) -> bytes:
@@ -113,10 +117,15 @@ async def analyze_image(
     import asyncio
 
     data = await image_bytes(attachment, session_id, user_id, university_id)
-    normalized = await asyncio.to_thread(image_pixels, data)
+    try:
+        normalized = await asyncio.to_thread(image_pixels, data)
+    except (ValueError, OSError) as exc:
+        raise UnreadableImage("The uploaded image could not be read") from exc
     mime = sniff_image_mime_type(normalized) or "image/png"
     uri = f"data:{mime};base64," + base64.b64encode(normalized).decode("ascii")
-    result = await vision_engine.analyze(uri, question, user_id, university_id=university_id)
+    result = await vision_engine.analyze(
+        uri, question, user_id, university_id=university_id, extract_evidence=True
+    )
     text = result.get("analysis")
     if (
         result.get("status") != "success"
@@ -124,7 +133,5 @@ async def analyze_image(
         or not isinstance(text, str)
         or not text.strip()
     ):
-        raise HTTPException(
-            503, "The image could not be analysed. Please retry or attach a clearer image."
-        )
-    return text[:40000]
+        raise HTTPException(503, "I couldn't analyse the image right now. Please try again.")
+    return text[:3000]

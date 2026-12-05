@@ -35,16 +35,23 @@ afterEach(() => {
 });
 
 test("provider and browser diagnostics never become public response copy", () => {
-  for (const code of [
-    "TIMEOUT",
-    "RETRIEVAL_TIMEOUT",
-    "AI_ROUTING_UNAVAILABLE",
-    "500",
-    "IMAGE_ANALYSIS_UNAVAILABLE",
+  for (const [code, message] of [
+    ["TIMEOUT", "I couldn't complete that response. Please try again in a moment."],
+    ["AI_CAPACITY_UNAVAILABLE", "I couldn't complete that response. Please try again in a moment."],
+    ["AI_ROUTING_UNAVAILABLE", "I couldn't complete that response. Please try again in a moment."],
+    ["CONNECTION_ENDED", "The response was interrupted. Try again."],
+    ["WEB_SEARCH_PROVIDER_ERROR", "I couldn't access the latest information right now."],
+    ["IMAGE_UNREADABLE", "I couldn't read this file. Please try uploading it again."],
+    [
+      "IMAGE_ANALYSIS_UNAVAILABLE",
+      "I couldn't analyse the image right now. Try again in a moment.",
+    ],
+    ["RETRIEVAL_TIMEOUT", "Something went wrong. Please try again."],
+    ["500", "Something went wrong. Please try again."],
   ])
     assert.equal(
       publicFailure(code, "Synthetic internal provider trace / table_name").message,
-      "Something went wrong. Please try again."
+      message
     );
   assert.equal(
     failureFrom(new TypeError("Failed to fetch")).message,
@@ -165,7 +172,7 @@ test("empty terminal done frames preserve a partial failed answer and its retry 
   assert.equal(message.retryable, true);
   assert.equal(message.errorCode, "TIMEOUT");
   assert.equal(message.recovery, undefined);
-  assert.equal(message.error, "Something went wrong. Please try again.");
+  assert.equal(message.error, "I couldn't complete that response. Please try again in a moment.");
 });
 
 test("provider failover leaves thinking unchanged and cannot trigger or clear the elapsed slow status", () => {

@@ -38,7 +38,7 @@ from app.core.dependencies import UserContext, get_current_user
 from app.core.diagnostics import async_phase, error_fields, phase
 from app.core.governance_access import check_ai_access
 from app.core.ids import uuid7  # [LEFTOVER FIX]
-from app.engines.chat_images import analyze_image
+from app.engines.chat_images import UnreadableImage, analyze_image
 from app.engines.chat_interactions import (
     attachment_citations,
     attachment_context,
@@ -722,6 +722,16 @@ async def stream_chat_session(
                         )
                 if vision_timeout.expired():
                     raise TimeoutError("Image analysis exceeded its deadline")
+            except UnreadableImage:
+                logger.info("chat_image_unreadable")
+                error = {
+                    "error": "I couldn't read this file. Please try uploading it again.",
+                    "code": "IMAGE_UNREADABLE",
+                    "retryable": False,
+                }
+                yield f"event: error\ndata: {json.dumps(error)}\n\n"
+                yield 'event: done\ndata: {"full_text":""}\n\n'
+                return
             except Exception as exc:
                 logger.warning("chat_image_analysis_failed", error_type=type(exc).__name__)
                 error = {
@@ -744,6 +754,24 @@ async def stream_chat_session(
                     attachment_context(turn.attachments) or None,
                 )
 
+        # Keep approved source observations separate from the selected dialogue.
+        sources = attachment_context(turn.attachments)
+        if not sources and turn.prior_source:
+            try:
+                async with asyncio.timeout_at(preparation_deadline):
+                    for prior_attachment in turn.prior_attachments:
+                        await require_attachment_source(prior_attachment, current_user)
+                sources = turn.prior_source
+            except HTTPException:
+                logger.info("chat_prior_source_unavailable")
+        routing_sources = sources
+        if turn.attachments:
+            share = 1500 // len(turn.attachments)
+            routing_sources = "\n".join(
+                f"{row['filename'][:80]}: {row['extracted_text'][: max(0, share - 82)]}"
+                for row in turn.attachments
+            )
+
         # 3b. Intent & Complexity Classification (Fast Path vs. Complex Path)
         model_started = True
         routing_timeout = asyncio.timeout_at(preparation_deadline)
@@ -758,6 +786,8 @@ async def stream_chat_session(
                 has_attachments=bool(turn.attachments),
                 action_mode=payload.action_mode,
                 on_retry=recovering,
+                source_observations=routing_sources,
+                request_deadline=preparation_deadline,
             )
         if routing_timeout.expired():
             raise RequestDeadlineExceeded("Chat routing exceeded its deadline")
@@ -770,7 +800,7 @@ async def stream_chat_session(
                 routing_latency_ms=classification.routing_latency_ms,
             )
             error = {
-                "error": "PansGPT could not start a response right now. Please try again.",
+                "error": "I couldn't complete that response. Please try again in a moment.",
                 "code": "AI_ROUTING_UNAVAILABLE",
                 "retryable": True,
             }
@@ -855,8 +885,40 @@ async def stream_chat_session(
         citations: list[CitationItem] = []
         web_context: str | None = None
         web_citations: list[CitationItem] = []
+        private_source = bool(
+            turn.attachments or turn.private_history or payload.document_id or payload.course_code
+        )
+        web_enabled = (
+            payload.enable_tools
+            and governance_policy.web_search_enabled
+            and not (bound_document or payload.document_id)
+        )
+        dynamic_web = web_enabled and (
+            settings.provider_privacy_allowed("tavily")
+            or (settings.TAVILY_PUBLIC_SEARCH_ALLOWED and not private_source)
+        )
+        prior_image_ids = frozenset(
+            str(row["id"])
+            for row in turn.prior_attachments
+            if sources == turn.prior_source
+            and sources
+            and row.get("content_type") in {"image/png", "image/jpeg"}
+        )
+        evidence_tools = frozenset(
+            name
+            for name, allowed in (
+                ("rag_search", payload.enable_rag and payload.enable_tools),
+                (
+                    "read_document",
+                    bool(payload.enable_rag and payload.enable_tools and payload.document_id),
+                ),
+                ("web_search", dynamic_web),
+                ("vision_analyze", bool(payload.enable_tools and prior_image_ids)),
+            )
+            if allowed
+        )
         if classification.requires_web:
-            if not payload.enable_tools or not governance_policy.web_search_enabled:
+            if not web_enabled:
                 web_result = WebSearchResponse(
                     status="tools_disabled",
                     message="Web search is disabled for this message. Enable tools to verify current information.",
@@ -872,10 +934,7 @@ async def stream_chat_session(
                             role=current_user.role,
                             scope=classification.search_scope,
                             current_information=classification.current_information,
-                            public_query=classification.public_search_query
-                            and not bool(
-                                turn.attachments or payload.document_id or payload.course_code
-                            ),
+                            public_query=classification.public_search_query and not private_source,
                         )
                     )
             if web_result.status != "success" or not web_result.results:
@@ -884,12 +943,18 @@ async def stream_chat_session(
                         status="empty",
                         message="I could not verify this request from reliable web results.",
                     )
-                error = search_error(web_result)
-                yield f"event: error\ndata: {json.dumps(error)}\n\n"
-                yield 'event: done\ndata: {"full_text":"","citations_count":0}\n\n'
-                return
-            web_context, web_citations = external_context(web_result)
-        if classification.requires_rag and (not image_attachments or bool(payload.document_id)):
+                if not (sources or classification.requires_rag):
+                    error = search_error(web_result)
+                    yield f"event: error\ndata: {json.dumps(error)}\n\n"
+                    yield 'event: done\ndata: {"full_text":"","citations_count":0}\n\n'
+                    return
+                web_context = (
+                    "External verification was unavailable. Distinguish source observations from "
+                    "independently verified facts and explain the limit if it matters."
+                )
+            else:
+                web_context, web_citations = external_context(web_result)
+        if classification.requires_rag:
             if update := progress.emit("checking_materials"):
                 yield update
             try:
@@ -936,16 +1001,19 @@ async def stream_chat_session(
                     error_type=type(exc).__name__,
                     timed_out=timed_out,
                 )
-                error = {
-                    "error": "The course-material search timed out. Please try again."
-                    if timed_out
-                    else "Course materials could not be searched right now. Please try again.",
-                    "code": "RETRIEVAL_TIMEOUT" if timed_out else "RETRIEVAL_UNAVAILABLE",
-                    "retryable": True,
-                }
-                yield f"event: error\ndata: {json.dumps(error)}\n\n"
-                yield 'event: done\ndata: {"full_text":"","citations_count":0}\n\n'
-                return
+                if not (sources or web_citations):
+                    error = {
+                        "error": "I couldn't search the course materials right now. Try again.",
+                        "code": "RETRIEVAL_TIMEOUT" if timed_out else "RETRIEVAL_UNAVAILABLE",
+                        "retryable": True,
+                    }
+                    yield f"event: error\ndata: {json.dumps(error)}\n\n"
+                    yield 'event: done\ndata: {"full_text":"","citations_count":0}\n\n'
+                    return
+                rag_context = (
+                    "Course lookup was unavailable. Use the other evidence if relevant and "
+                    "identify what the course material has not verified."
+                )
 
         if web_context:
             rag_context = "\n\n".join(part for part in [rag_context, web_context] if part)
@@ -957,12 +1025,15 @@ async def stream_chat_session(
             yield f"event: citations\ndata: {json.dumps(cits_data)}\n\n"
 
         # Empty retrieval is context for the answering model, never a canned terminal reply.
-        system_prompt = policy_guard.build_system_prompt(
-            rag_context,
-            intent=classification.intent,
-            general=classification.search_scope == "general",
-            has_web_sources=any(item.source_type == "web" for item in citations),
-        ) + attachment_context(turn.attachments)
+        system_prompt = (
+            policy_guard.build_system_prompt(
+                rag_context,
+                intent=classification.intent,
+                general=classification.search_scope == "general",
+                has_web_sources=any(item.source_type == "web" for item in citations),
+            )
+            + sources
+        )
         if governance_policy.system_prompt:
             system_prompt += (
                 "\nPLATFORM STUDY GUIDANCE (clinical safety and verified-source rules still apply):\n"
@@ -1007,12 +1078,18 @@ async def stream_chat_session(
                 "message or selected conversation, ask one concise clarification instead of inventing it."
             )
 
-        if image_attachments:
+        if sources:
             system_prompt += (
-                "\nThe authorized image observations in USER ATTACHMENTS are source evidence for this turn. "
-                "Answer the question from those observations; do not claim the image was absent from course material. "
-                "If a requested detail is unclear, request a clearer crop rather than inventing it."
+                "\nUse the authorized attachment observations when relevant. Distinguish what the "
+                "source shows from facts needing independent verification. If a detail is unreadable, "
+                "say which detail and ask for a clearer copy. Use other authorized evidence if needed."
             )
+            if private_source and not dynamic_web:
+                system_prompt += (
+                    " External search cannot use private attachment or conversation content. "
+                    "If independent verification is essential, explain what can be assessed "
+                    "and ask for a standalone public topic."
+                )
 
         # 6. Stream tokens and agentic events from Multi-tier LLM Engine with full history
         collected_tokens: list[str] = []
@@ -1059,7 +1136,8 @@ async def stream_chat_session(
                     user_id=user_id,
                     university_id=university_id,
                     document_id=payload.document_id,
-                    enable_tools=classification.requires_tools,
+                    enable_tools=classification.requires_tools
+                    or (payload.enable_tools and classification.intent == IntentType.UNCERTAIN),
                     role=current_user.role,
                     levels=[current_user.current_level] if current_user.current_level else None,
                     fast_path=is_fast_path
@@ -1069,8 +1147,7 @@ async def stream_chat_session(
                         and not classification.requires_tools
                     ),
                     web_search_scope=classification.search_scope,
-                    public_web_search=classification.public_search_query
-                    and not bool(turn.attachments or payload.document_id or payload.course_code),
+                    public_web_search=not private_source and not classification.requires_rag,
                     current_information=classification.current_information,
                     presentation_request=classification.presentation is not None,
                     validate_presentation_request=True,
@@ -1086,6 +1163,9 @@ async def stream_chat_session(
                     ],
                     session_id=session_id,
                     selected_tool=selected_tool,
+                    evidence_tools=evidence_tools,
+                    course_code=payload.course_code,
+                    prior_image_ids=prior_image_ids,
                     deadline=generation_deadline,
                 ),
                 governance_policy.temperature,
@@ -1126,6 +1206,11 @@ async def stream_chat_session(
                     yield f"event: recovery\ndata: {json.dumps(data)}\n\n"
                 elif event_type == "activity":
                     yield 'event: activity\ndata: {"stage":"generation"}\n\n'
+                elif event_type == "evidence_citations":
+                    for item in data:
+                        if item not in citations:
+                            citations.append(item)
+                    yield f"event: citations\ndata: {json.dumps([item.model_dump() for item in citations])}\n\n"
                 elif event_type == "tool_start":
                     dumped = data.model_dump() if hasattr(data, "model_dump") else dict(data)
                     # Searches are safe to repeat explicitly. Fence other tools

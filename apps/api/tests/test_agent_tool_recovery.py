@@ -390,8 +390,8 @@ async def test_groq_private_failures_can_reach_google(engine, monkeypatch):
     "reason,code",
     [
         ("provider_unavailable", "503"),
-        ("provider_rate_limit", "429"),
-        ("provider_capacity", "503"),
+        ("provider_rate_limit", "AI_CAPACITY_UNAVAILABLE"),
+        ("provider_capacity", "AI_CAPACITY_UNAVAILABLE"),
         ("capacity_store_unavailable", "503"),
         ("request_exceeds_budget", "REQUEST_BUDGET_EXCEEDED"),
     ],

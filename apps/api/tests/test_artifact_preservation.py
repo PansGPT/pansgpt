@@ -268,8 +268,10 @@ async def test_image_to_graph_uses_one_generation_and_the_saved_graph_reloads(
     with Image.open(io.BytesIO(observe_image.call_args.args[0])) as received:
         assert received.size == (512, 192)
     assert observe_image.call_args.args[2] == question
+    assert observe_image.call_args.kwargs["max_output_tokens"] == 640
     assert "8 mg/L" in generate.call_args.args[0][0]["content"]
-    assert [tool["function"]["name"] for tool in generate.call_args.args[1]] == ["plot_graph"]
+    offered = {tool["function"]["name"] for tool in generate.call_args.args[1]}
+    assert offered - {"rag_search", "web_search"} == {"plot_graph"}
 
     history = (await client.get(f"/api/v1/ai/chat/sessions/{session}")).json()
     assistant = next(item for item in history["messages"] if item["role"] == "assistant")
