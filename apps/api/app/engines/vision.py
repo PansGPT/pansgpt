@@ -283,6 +283,8 @@ class VisionAnalysisEngine:
                 "Give the next assistant compact observations that help answer the request. "
                 "For text or screenshots preserve the relevant claims, exact wording, names, dates "
                 "and figures when legible. For diagrams preserve labels, axes, units and values. "
+                "Preserve visible logos, watermarks, handles or interface controls relevant to "
+                "attribution, and distinguish a visible publisher from a posting platform. "
                 "Clearly label uncertain or unreadable portions. Distinguish what the image claims "
                 "from what is actually verified. Do not answer from outside knowledge or infer "
                 "private details. Omit unrelated sections and repeated prose."

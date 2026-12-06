@@ -33,7 +33,7 @@ import {
 } from "lucide-react";
 import { ArtifactRenderer } from "@/components/artifacts/ArtifactRenderer";
 import { externalSourceUrl } from "@/lib/sse-parser";
-import { documentSources, safeChatLink } from "@/lib/chat-message";
+import { chatCitationLink, documentSources } from "@/lib/chat-message";
 import { useChatActions } from "./actions-context";
 import "katex/dist/katex.min.css";
 import { ThinkingStatus } from "./motion";
@@ -90,12 +90,14 @@ function CodeHeader({ language, code }: CodeHeaderProps): React.ReactElement {
 
 const remarkPlugins = [remarkGfm, remarkMath];
 const rehypePlugins = [rehypeKatex];
+
 const markdownComponents: NonNullable<MarkdownTextPrimitiveProps["components"]> = {
   CodeHeader,
-  a: ({ href, children }) => {
-    const safe = safeChatLink(href);
-    return safe ? (
-      <a href={safe} target="_blank" rel="noopener noreferrer">
+  a: function CitationLink({ href, children }) {
+    const message = useOriginalMessage();
+    const sourceUrl = chatCitationLink(href, message?.citations);
+    return sourceUrl ? (
+      <a href={sourceUrl} target="_blank" rel="noopener noreferrer">
         {children}
       </a>
     ) : (

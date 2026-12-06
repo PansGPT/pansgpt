@@ -59,7 +59,13 @@ from app.engines.reader_snips import require_attachment_source, require_reader_a
 from app.engines.recovery import retry_transient
 from app.engines.thinking import ThinkingStreamParser, strip_thinking_tokens
 from app.engines.tool_policy import retry_safe_tool
-from app.engines.web_grounding import WebSearchUnavailable, external_context, search_error
+from app.engines.web_grounding import (
+    WebSearchUnavailable,
+    external_context,
+    log_web_lookup,
+    request_datetime,
+    search_error,
+)
 from app.engines.web_search import web_search_engine
 from app.models.chat import (
     ChatMessageResponse,
@@ -423,6 +429,7 @@ async def stream_chat_session(
     user_id = str(current_user.id)  # [TENANT FIX]
     university_id = str(require_university(current_user))  # [TENANT FIX]
     request_started = time.monotonic()
+    request_time = request_datetime()
     clock = asyncio.get_running_loop().time
     total_budget = settings.CHAT_TOTAL_TIMEOUT_S
     stream_deadline = clock() + total_budget
@@ -783,11 +790,12 @@ async def stream_chat_session(
                 course_code=payload.course_code,
                 user_enable_rag=payload.enable_rag,
                 user_enable_tools=payload.enable_tools,
-                has_attachments=bool(turn.attachments),
+                has_attachments=bool(turn.attachments or sources),
                 action_mode=payload.action_mode,
                 on_retry=recovering,
                 source_observations=routing_sources,
                 request_deadline=preparation_deadline,
+                request_time=request_time,
             )
         if routing_timeout.expired():
             raise RequestDeadlineExceeded("Chat routing exceeded its deadline")
@@ -923,6 +931,8 @@ async def stream_chat_session(
                     status="tools_disabled",
                     message="Web search is disabled for this message. Enable tools to verify current information.",
                 )
+            elif private_source and not settings.provider_privacy_allowed("tavily"):
+                web_result = WebSearchResponse(status="privacy_blocked")
             else:
                 if update := progress.emit("searching_sources"):
                     yield update
@@ -937,20 +947,19 @@ async def stream_chat_session(
                             public_query=classification.public_search_query and not private_source,
                         )
                     )
-            if web_result.status != "success" or not web_result.results:
-                if web_result.status == "success":
-                    web_result = WebSearchResponse(
-                        status="empty",
-                        message="I could not verify this request from reliable web results.",
-                    )
+            if web_result.status == "success" and not web_result.results:
+                web_result = WebSearchResponse(status="empty")
+            log_web_lookup(web_result, stage="initial")
+            if web_result.status != "success":
                 if not (sources or classification.requires_rag):
                     error = search_error(web_result)
                     yield f"event: error\ndata: {json.dumps(error)}\n\n"
                     yield 'event: done\ndata: {"full_text":"","citations_count":0}\n\n'
                     return
                 web_context = (
-                    "External verification was unavailable. Distinguish source observations from "
-                    "independently verified facts and explain the limit if it matters."
+                    f"Web lookup outcome: {web_result.status}. No independent web evidence was "
+                    "retrieved. Do not say you checked a publication or verified its claims. "
+                    "Explain what remains unresolved and use only the other evidence available."
                 )
             else:
                 web_context, web_citations = external_context(web_result)
@@ -1032,6 +1041,8 @@ async def stream_chat_session(
                 general=classification.search_scope == "general",
                 has_web_sources=any(item.source_type == "web" for item in citations),
             )
+            + f"\n\nRequest time: {request_time.isoformat()} ({settings.AI_REQUEST_TIMEZONE}). "
+            "Use this as today's date when interpreting event dates and dates printed on attachments.\n"
             + sources
         )
         if governance_policy.system_prompt:
@@ -1080,15 +1091,19 @@ async def stream_chat_session(
 
         if sources:
             system_prompt += (
-                "\nUse the authorized attachment observations when relevant. Distinguish what the "
-                "source shows from facts needing independent verification. If a detail is unreadable, "
-                "say which detail and ask for a clearer copy. Use other authorized evidence if needed."
+                "\nUse the authorized attachment observations to answer questions about visible "
+                "details, including the printed date. Ask for clarification only when the needed "
+                "detail is missing or unreadable. Follow the student's latest goal, including corrections. "
+                "Distinguish what the attachment claims, what its numbers let you calculate, and "
+                "what an independent passage corroborates. Use only visible branding, interface "
+                "elements or attribution to identify a platform. A publisher name cannot establish "
+                "the posting platform. If the available image evidence is inconclusive, say so."
             )
             if private_source and not dynamic_web:
                 system_prompt += (
                     " External search cannot use private attachment or conversation content. "
                     "If independent verification is essential, explain what can be assessed "
-                    "and ask for a standalone public topic."
+                    "and suggest asking about the standalone public topic in a fresh chat without the upload."
                 )
 
         # 6. Stream tokens and agentic events from Multi-tier LLM Engine with full history

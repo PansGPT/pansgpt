@@ -117,6 +117,27 @@ async def test_routing_revisits_only_the_model_whose_capacity_returns(router, mo
     ]
 
 
+async def test_routing_does_not_wait_for_an_unavailable_provider_to_leave_cooldown(router):
+    from app.engines.provider_capacity import CapacityDeferred
+
+    engine, completion = router
+    completion.side_effect = [
+        CapacityDeferred(18, "provider_capacity"),
+        CapacityDeferred(20, "provider_capacity"),
+        CapacityDeferred(7, "provider_unavailable"),
+        CapacityDeferred(8, "provider_unavailable"),
+        CapacityDeferred(45, "provider_rate_limit"),
+        CapacityDeferred(45, "provider_rate_limit"),
+    ]
+    result = await engine.classify(
+        "Which service first posted the picture?",
+        source_observations="A cropped chart with no visible platform name.",
+        request_deadline=asyncio.get_running_loop().time() + 10,
+    )
+    assert result.routing_source == "fallback"
+    assert completion.await_count == 6
+
+
 async def test_unverified_groq_is_logged_before_google_fallback(router, monkeypatch):
     engine, completion = router
     monkeypatch.setattr(settings, "GROQ_ZDR_CONFIRMED", False)
@@ -178,7 +199,7 @@ async def test_long_selected_history_is_declared_without_sending_hidden_branches
     await engine.classify("What did we agree to do first?", history=history)
     context = json.loads(completion.call_args.args[4])
     assert context["earlier_selected_history_available"] is True
-    assert len(context["recent_conversation"]) <= 6
+    assert len(context["recent_conversation"]) <= 8
 
 
 async def test_short_clinical_request_cannot_bypass_grounding_with_conflicting_answer(

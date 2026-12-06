@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   applyChatEvent,
+  chatCitationLink,
   finishChatMessage,
   safeChatLink,
   publicProgressLines,
@@ -16,6 +17,15 @@ const pending = () => ({
   role: "assistant",
   content: "",
   status: "running",
+});
+
+test("assistant links require a web source from the same answer", () => {
+  const url = "https://example.invalid/report";
+  assert.equal(chatCitationLink(url), undefined);
+  assert.equal(chatCitationLink(url, [{ source_type: "upload", url }]), undefined);
+  const citations = [{ source_type: "web", url }];
+  assert.equal(chatCitationLink(url, citations), url);
+  assert.equal(chatCitationLink(url + "/different", citations), undefined);
 });
 
 test("saved artifacts retain a public completion warning through SSE and history", () => {

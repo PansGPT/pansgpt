@@ -164,7 +164,7 @@ export function finishChatMessage(message: ChatMessageView, aborted: boolean): C
 }
 
 /** Response images never initiate network requests; links accept web URLs only. */
-export function safeChatLink(href: string | undefined): string | undefined {
+export function safeChatLink(href: string | null | undefined): string | undefined {
   if (!href) return undefined;
   try {
     const url = new URL(href);
@@ -172,4 +172,19 @@ export function safeChatLink(href: string | undefined): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** An assistant-written URL is clickable only when this reply has retrieved that source. */
+export function chatCitationLink(
+  href: string | undefined,
+  citations: readonly CitationItem[] = []
+): string | undefined {
+  const url = safeChatLink(href);
+  if (
+    url &&
+    citations.some((item) => item.source_type === "web" && safeChatLink(item.url) === url)
+  ) {
+    return url;
+  }
+  return undefined;
 }
