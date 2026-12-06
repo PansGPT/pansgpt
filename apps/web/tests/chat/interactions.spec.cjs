@@ -326,6 +326,13 @@ async function setupChat(page) {
           if (window.__artifactMode) {
             answer.content =
               "I've organized the discussion into five slides, pairing four synthetic study topics with concise learning points and revision examples. You can use the outline to review each topic in turn.\n\n**References supplied with this deck**\n- Synthetic course notes\n- [Synthetic study reference](<https://example.test/study>)";
+            answer.citations = [
+              {
+                source_type: "web",
+                title: "Retrieved synthetic study source",
+                url: "https://example.test/study",
+              },
+            ];
             const artifact = {
               skill_name: "create_pptx",
               title: "Synthetic study presentation",
@@ -353,6 +360,7 @@ async function setupChat(page) {
                 code: "creating_materials",
                 token: "Preparing your study materials.\n",
               }) +
+              frame("citations", answer.citations) +
               frame("tool_start", {
                 call_id: "synthetic-pptx",
                 tool_name: "create_pptx",
@@ -434,6 +442,10 @@ async function setupChat(page) {
                 window.__streamProse = (token) => {
                   answer.content += token;
                   emit("text_chunk", { token });
+                };
+                window.__emitCitations = (citations) => {
+                  answer.citations = citations;
+                  emit("citations", citations);
                 };
                 window.__moreReasoning = () =>
                   emit("thinking_chunk", {
@@ -2607,15 +2619,24 @@ for (const [width, reduced] of [
     });
     await page.evaluate(() =>
       window.__streamProse(
-        "A **clear** explanation with a [reference](https://example.test/notes).\n\n"
+        "A **clear** explanation with a [reference](https://example.test/notes) and an [unsupported link](https://example.test/unverified).\n\n"
       )
     );
     await expect(response.locator(".t-matrix")).toHaveCount(0);
     await expect(response.locator("strong")).toHaveText("clear");
+    await expect(response.getByText("reference", { exact: true })).toBeVisible();
+    await expect(response.getByRole("link", { name: "reference", exact: true })).toHaveCount(0);
+    await page.evaluate(() =>
+      window.__emitCitations([
+        { source_type: "web", title: "Retrieved synthetic notes", url: "https://example.test/notes" },
+      ])
+    );
     await expect(response.getByRole("link", { name: "reference", exact: true })).toHaveAttribute(
       "href",
       "https://example.test/notes"
     );
+    await expect(response.getByText("unsupported link", { exact: true })).toBeVisible();
+    await expect(response.getByRole("link", { name: "unsupported link", exact: true })).toHaveCount(0);
     await expect(response.locator(".t-stream-w, [data-stream-offset]")).toHaveCount(0);
     await page.evaluate(() =>
       window.__streamProse(
@@ -2637,6 +2658,11 @@ for (const [width, reduced] of [
     await page.reload({ waitUntil: "load", timeout: 60000 });
     const saved = page.locator('.study-chat-message[data-role="assistant"]').last();
     await expect(saved.locator("strong")).toHaveText("clear");
+    await expect(saved.getByRole("link", { name: "reference", exact: true })).toHaveAttribute(
+      "href",
+      "https://example.test/notes"
+    );
+    await expect(saved.getByRole("link", { name: "unsupported link", exact: true })).toHaveCount(0);
     await expect(saved.locator(".study-chat-markdown")).toHaveAttribute("data-status", "complete");
     await expect(saved.locator(".study-chat-live-status, .aui-reasoning-root")).toHaveCount(0);
     await expect(saved).not.toContainText("PRIVATE RAW THINKING");
