@@ -13,10 +13,11 @@ from app.models.chat import CitationItem
 from app.models.web_search import WebSearchResponse
 
 logger = structlog.get_logger(__name__)
-_SOURCE_LINK = re.compile(
-    r"(?<!!)\[([^\]\n]+)\]\((pansgpt-source:[a-f0-9]+|https?://[^\s)]+|<https?://[^\s>]+>)\)"
+_SOURCE_TARGET = r"pansgpt[-\u2011]source:[a-f0-9]+"
+_SOURCE_REFERENCE = re.compile(
+    rf"(?<!!)\[([^\]\n]+)\]\(({_SOURCE_TARGET}|https?://[^\s)]+|<https?://[^\s>]+>)\)"
+    rf"|【({_SOURCE_TARGET})】"
 )
-_SOURCE_MARKER = re.compile(r"【(pansgpt-source:[a-f0-9]+)】")
 
 
 class WebSearchUnavailable(RuntimeError):
@@ -48,17 +49,20 @@ def resolve_web_links(answer: str, citations: list[CitationItem]) -> str:
     urls = {item.url: item.title for item in citations if item.source_type == "web" and item.url}
     targets = {citation_target(url): url for url in urls}
 
-    def render(label: str, target: str) -> str:
-        target = target.removeprefix("<").removesuffix(">")
+    def render(match: re.Match[str]) -> str:
+        label = match[1] or ""
+        original_target = (match[3] or match[2]).removeprefix("<").removesuffix(">")
+        target = original_target
+        if target.startswith("pansgpt\u2011source:"):
+            target = target.replace("\u2011", "-", 1)
         url = targets.get(target) or (target if target in urls else None)
         if not url:
             return label
-        if target in targets and label in {"", target, target.rsplit(":", 1)[-1]}:
+        if target in targets and label in {"", original_target, target, target.rsplit(":", 1)[-1]}:
             label = " ".join(urls[url].replace("[", "").replace("]", "").split())
         return f"[{label}](<{url}>)" if any(char in url for char in "()") else f"[{label}]({url})"
 
-    answer = _SOURCE_LINK.sub(lambda match: render(*match.groups()), answer)
-    return _SOURCE_MARKER.sub(lambda match: render("", match[1]), answer)
+    return _SOURCE_REFERENCE.sub(render, answer)
 
 
 def external_context(

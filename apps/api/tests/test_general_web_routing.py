@@ -11,8 +11,9 @@ import httpx
 import pytest
 
 from app.core.config import settings
-from app.engines.web_grounding import citation_target
+from app.engines.web_grounding import citation_target, resolve_web_links
 from app.engines.web_search import BIOMEDICAL_AUTHORITY_DOMAINS, WebSearchEngine
+from app.models.chat import CitationItem
 from app.routers import chat
 from tests.conftest import TenantTestState
 from tests.test_intent_classifier import decision
@@ -138,6 +139,40 @@ async def test_final_public_fact_check_uses_exact_retrieved_link_and_leaves_unkn
     assert REFERENCE["url"] + ")." not in done["full_text"]
     assert "pansgpt-source:" not in done["full_text"]
     assert web.call_args.kwargs["query"] == query
+
+
+def test_nonbreaking_hyphen_citation_markers_use_only_exact_retrieved_urls() -> None:
+    day_two_url = (
+        "https://www.businesschronicleng.com/news/"
+        "dangote-refinery-shares-fall-10-on-second-trading-day-after-record-ngx-listing-LtLsI"
+    )
+    day_one_url = (
+        "https://mlq.ai/news/"
+        "nigerias-sec-approves-dangote-refinerys-ipo-share-allocation-plan-clearing-the-way-for-a-listing"
+    )
+    exact_url = (
+        "https://example.test/pansgpt‑source:article?v=A%2FB#【pansgpt‑source:dbcd8455c36245d0】"
+    )
+    citations = [
+        CitationItem(source_type="web", title="Day two report", url=day_two_url, snippet=""),
+        CitationItem(source_type="web", title="Debut report", url=day_one_url, snippet=""),
+        CitationItem(source_type="web", title="Exchange report", url=exact_url, snippet=""),
+    ]
+    answer = (
+        "Second close 【pansgpt‑source:dbcd8455c36245d0】. "
+        "Debut close 【pansgpt‑source:0ee57672b0bb7089】. "
+        "[See the debut](pansgpt‑source:0ee57672b0bb7089). "
+        f"[Exact URL]({exact_url}). "
+        f"[Altered URL]({exact_url.replace('‑', '-', 1)}). "
+        "[Unretrieved ID](pansgpt‑source:0000000000000000)."
+    )
+
+    assert resolve_web_links(answer, citations) == (
+        f"Second close [Day two report]({day_two_url}). "
+        f"Debut close [Debut report]({day_one_url}). "
+        f"[See the debut]({day_one_url}). "
+        f"[Exact URL]({exact_url}). Altered URL. Unretrieved ID."
+    )
 
 
 @pytest.mark.parametrize("completion_report", [False, True])
