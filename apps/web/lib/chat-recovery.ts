@@ -33,6 +33,12 @@ export function publicFailure(
     return result("Try a narrower question or select less source material.", "edit");
   if (code === "CONNECTION_ENDED")
     return result("The response was interrupted. Try again.", "retry", true);
+  if (code === "AI_QUOTA_CHECK_UNAVAILABLE")
+    return result(
+      "Usage checks are temporarily unavailable. Try again in a moment.",
+      "retry",
+      true
+    );
   if (code === "AI_CAPACITY_UNAVAILABLE" || code === "AI_ROUTING_UNAVAILABLE" || code === "TIMEOUT")
     return result(
       "I couldn't complete that response. Please try again in a moment.",

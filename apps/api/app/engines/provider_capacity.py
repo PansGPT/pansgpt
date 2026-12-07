@@ -27,6 +27,8 @@ _redis: Redis | None = None
 REDIS_SOCKET_TIMEOUT_S = 3.0
 ADMISSION_ATTEMPT_TIMEOUT_S = 3.0
 ADMISSION_TIMEOUT_S = 5.0
+QUOTA_CHECK_ERROR_CODE = "AI_QUOTA_CHECK_UNAVAILABLE"
+QUOTA_CHECK_ERROR_MESSAGE = "Usage checks are temporarily unavailable. Try again in a moment."
 
 
 class CapacityDeferred(RuntimeError):

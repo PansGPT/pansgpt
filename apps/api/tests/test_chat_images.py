@@ -292,8 +292,12 @@ async def test_question_aware_image_context_is_used_at_send_without_forced_rag(
     assert tenant_state.ai.call_args.kwargs["session_id"] == session
 
 
+@pytest.mark.parametrize("drafted_answer", [False, True])
 async def test_followup_reuses_owned_observations_without_sending_private_text_to_search(
-    client: AsyncClient, tenant_state: TenantTestState, monkeypatch: pytest.MonkeyPatch
+    client: AsyncClient,
+    tenant_state: TenantTestState,
+    monkeypatch: pytest.MonkeyPatch,
+    drafted_answer: bool,
 ) -> None:
     session, source = image_record(tenant_state)
     turn = ChatTurn(
@@ -301,7 +305,7 @@ async def test_followup_reuses_owned_observations_without_sending_private_text_t
         str(uuid.uuid4()),
         str(uuid.uuid4()),
         None,
-        "But did it really happen?",
+        "Today is December 5, search online to see whether it really happened.",
         [
             {"role": "user", "content": "I want to know whether this really happened."},
             {"role": "assistant", "content": "The figures in the graphic are consistent."},
@@ -317,7 +321,7 @@ async def test_followup_reuses_owned_observations_without_sending_private_text_t
     monkeypatch.setattr(settings, "TAVILY_ZDR_CONFIRMED", False)
     monkeypatch.setattr(settings, "TAVILY_PUBLIC_SEARCH_ALLOWED", True)
     monkeypatch.setattr(settings, "AI_REQUEST_TIMEZONE", "Africa/Lagos")
-    request_time = datetime.fromisoformat("2026-12-05T22:43:00+01:00")
+    request_time = datetime.fromisoformat("2026-12-06T22:43:00+01:00")
     monkeypatch.setattr(chat, "request_datetime", lambda: request_time)
     search = AsyncMock()
     monkeypatch.setattr(chat.web_search_engine, "search", search)
@@ -326,29 +330,75 @@ async def test_followup_reuses_owned_observations_without_sending_private_text_t
     routing = semantic_router(
         monkeypatch,
         decision(
-            action="grounded",
+            action="answer" if drafted_answer else "grounded",
             intent="general_assistance",
-            evidence_source="web",
+            evidence_source="none" if drafted_answer else "web",
+            attachment_goal="verify_claims",
+            requires_tools=drafted_answer,
+            search_scope="general",
+            uses_request_date=True,
             public_search_query=True,
-            retrieval_query="Observatory opened in 1892",
-            answer="",
+            retrieval_query="Synthetic confidential marker from the image about an observatory",
+            answer="Unsupported factual verdict." if drafted_answer else "",
         ),
     )
-    await client.post(f"/api/v1/ai/chat/sessions/{session}/stream", json={"message": turn.prompt})
+    response = await client.post(
+        f"/api/v1/ai/chat/sessions/{session}/stream",
+        json={"message": turn.prompt, "enable_tools": True},
+    )
     vision_attempt.assert_not_awaited()
     search.assert_not_awaited()
     route_context = json.loads(routing.call_args.args[4])
     assert "3 December 2026" in route_context["source_observations"]
     assert route_context["request_datetime"] == request_time.isoformat()
     assert route_context["recent_conversation"][0] == turn.history[0]
-    generation = tenant_state.ai.call_args.kwargs
-    assert generation["system_prompt"].count("1892") == 1
-    assert request_time.isoformat() in generation["system_prompt"]
-    assert "Web lookup outcome: privacy_blocked" in generation["system_prompt"]
-    assert "web_search" not in generation["evidence_tools"]
-    assert "vision_analyze" in generation["evidence_tools"]
-    assert generation["prior_image_ids"] == {str(source["id"])}
-    assert generation["public_web_search"] is False
+    tenant_state.ai.assert_not_called()
+    assert "6 December 2026" in response.text and "factual claims" in response.text
+    assert "fresh chat" in response.text and "Synthetic confidential marker" not in response.text
+    assert "Unsupported factual verdict" not in response.text
+    assert '"source_type": "web"' not in response.text
+
+
+async def test_platform_question_uses_visible_publisher_without_carrying_forward_web_search(
+    client: AsyncClient, tenant_state: TenantTestState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session, source = image_record(tenant_state)
+    message = "Which social media platform posted the image?"
+    turn = ChatTurn(
+        str(uuid.uuid4()),
+        str(uuid.uuid4()),
+        str(uuid.uuid4()),
+        None,
+        message,
+        [{"role": "user", "content": "Verify the market claims."}],
+        [],
+        False,
+        prior_source="Publisher: Example News. The crop has no platform mark, handle or URL.",
+        prior_attachments=[source],
+        private_history=True,
+    )
+    monkeypatch.setattr(chat, "prepare_turn", AsyncMock(return_value=turn))
+    monkeypatch.setattr(chat, "release_turn", AsyncMock())
+    search = AsyncMock()
+    monkeypatch.setattr(chat.web_search_engine, "search", search)
+    semantic_router(
+        monkeypatch,
+        decision(
+            intent="general_assistance",
+            attachment_goal="identify_origin",
+            evidence_source="web",
+            retrieval_query="Stale market query",
+            answer="Example News is the visible publisher. The posting platform is unknown.",
+        ),
+    )
+    response = await client.post(
+        f"/api/v1/ai/chat/sessions/{session}/stream",
+        json={"message": message, "enable_tools": True},
+    )
+    assert "Example News is the visible publisher" in response.text
+    assert "posting platform is unknown" in response.text
+    search.assert_not_awaited()
+    tenant_state.ai.assert_not_called()
 
 
 async def test_image_arithmetic_uses_the_router_answer_without_web_or_generation(
@@ -365,7 +415,12 @@ async def test_image_arithmetic_uses_the_router_answer_without_web_or_generation
     search = AsyncMock()
     monkeypatch.setattr(chat.web_search_engine, "search", search)
     completion = semantic_router(
-        monkeypatch, decision(intent="general_assistance", answer="The second bar is 25% higher.")
+        monkeypatch,
+        decision(
+            intent="general_assistance",
+            attachment_goal="read_or_calculate",
+            answer="The second bar is 25% higher.",
+        ),
     )
     response = await client.post(
         f"/api/v1/ai/chat/sessions/{session}/stream",

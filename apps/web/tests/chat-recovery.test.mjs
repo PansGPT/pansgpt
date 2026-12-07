@@ -39,6 +39,7 @@ test("provider and browser diagnostics never become public response copy", () =>
     ["TIMEOUT", "I couldn't complete that response. Please try again in a moment."],
     ["AI_CAPACITY_UNAVAILABLE", "I couldn't complete that response. Please try again in a moment."],
     ["AI_ROUTING_UNAVAILABLE", "I couldn't complete that response. Please try again in a moment."],
+    ["AI_QUOTA_CHECK_UNAVAILABLE", "Usage checks are temporarily unavailable. Try again in a moment."],
     ["CONNECTION_ENDED", "The response was interrupted. Try again."],
     ["WEB_SEARCH_PROVIDER_ERROR", "I couldn't access the latest information right now."],
     ["IMAGE_UNREADABLE", "I couldn't read this file. Please try uploading it again."],

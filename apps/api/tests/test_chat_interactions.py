@@ -1,6 +1,7 @@
 """Owned branching, durable feedback, private upload and run-fencing contracts."""
 
 import io
+import json
 import uuid
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock
@@ -17,6 +18,15 @@ from app.routers import chat_interactions as routes
 
 def uid(number: int) -> str:
     return str(uuid.UUID(int=number))
+
+
+def test_saved_library_selection_keeps_public_search_closed_without_a_saved_answer() -> None:
+    row = {
+        "image_metadata": {
+            "message_context": {"library_document": {"id": uid(90), "title": "Synthetic course"}}
+        }
+    }
+    assert engine.contains_private_sources([row])
 
 
 def turn(number, role, parent=None, active=True, **extra):
@@ -121,6 +131,51 @@ async def test_new_question_can_follow_an_unanswered_question(
     result = await engine.prepare_turn(uid(80), StreamChatRequest(message="A new question"), user)
     assert result.parent_id == (uid(2) if with_previous_answer else None)
     assert len(result.history) == (2 if with_previous_answer else 0)
+
+
+@pytest.mark.parametrize("recover_selected_upload", [True, False])
+async def test_failed_upload_keeps_private_search_closed_on_continuation_and_other_branches(
+    tree_store: tuple[MagicMock, list[dict[str, object]], UserContext],
+    recover_selected_upload: bool,
+) -> None:
+    conn, rows, user = tree_store
+    attachment = {"id": uid(90), "content_type": "image/png", "extracted_text": ""}
+    pending = turn(6, "user", 4, image_metadata=json.dumps({"attachment_ids": [uid(90)]}))
+    rows.append(pending)
+    conn.fetch.side_effect = [rows, [attachment]] if recover_selected_upload else [rows]
+    parent = uid(4) if recover_selected_upload else uid(5)
+    result = await engine.prepare_turn(
+        uid(80), StreamChatRequest(message="Verify it online", parent_message_id=parent), user
+    )
+    assert result.private_history is True
+    if recover_selected_upload:
+        assert result.parent_id == uid(6)
+        assert result.history[-1]["content"] == pending["content"]
+        assert result.prior_attachments == [attachment]
+    else:
+        assert result.parent_id == uid(5)
+        assert pending["content"] not in [item["content"] for item in result.history]
+        assert not result.prior_attachments
+
+
+@pytest.mark.parametrize("retry", [True, False])
+async def test_unanswered_followups_keep_the_original_upload_in_context(
+    tree_store: tuple[MagicMock, list[dict[str, object]], UserContext], retry: bool
+) -> None:
+    conn, rows, user = tree_store
+    upload = {"id": uid(90), "content_type": "image/png", "extracted_text": ""}
+    rows.extend(
+        (turn(6, "user", 4, image_metadata={"attachment_ids": [uid(90)]}), turn(7, "user", 6))
+    )
+    conn.fetch.side_effect = [rows, [upload]]
+    payload = (
+        StreamChatRequest(message="retry", retry_message_id=uid(7))
+        if retry
+        else StreamChatRequest(message="Where did you check?", parent_message_id=uid(4))
+    )
+    result = await engine.prepare_turn(uid(80), payload, user)
+    assert result.parent_id == uid(6 if retry else 7)
+    assert result.private_history and result.prior_attachments == [upload]
 
 
 @pytest.mark.parametrize("reason", ["answered", "tool", "foreign", "wrong_role", "mixed"])

@@ -54,6 +54,11 @@ from app.engines.guard import policy_guard
 from app.engines.intent_classifier import intent_classifier
 from app.engines.llm import llm_engine
 from app.engines.message_context import saved_message_context
+from app.engines.provider_capacity import (
+    QUOTA_CHECK_ERROR_CODE,
+    QUOTA_CHECK_ERROR_MESSAGE,
+    CapacityDeferred,
+)
 from app.engines.rag import rag_engine  # [CHAT FIX 2]
 from app.engines.reader_snips import require_attachment_source, require_reader_attachments
 from app.engines.recovery import retry_transient
@@ -61,9 +66,11 @@ from app.engines.thinking import ThinkingStreamParser, strip_thinking_tokens
 from app.engines.tool_policy import retry_safe_tool
 from app.engines.web_grounding import (
     WebSearchUnavailable,
+    attachment_verification_unavailable,
     external_context,
     log_web_lookup,
     request_datetime,
+    resolve_web_links,
     search_error,
 )
 from app.engines.web_search import web_search_engine
@@ -741,9 +748,16 @@ async def stream_chat_session(
                 return
             except Exception as exc:
                 logger.warning("chat_image_analysis_failed", error_type=type(exc).__name__)
+                quota_unavailable = (
+                    isinstance(exc, CapacityDeferred) and exc.reason == "capacity_store_unavailable"
+                )
                 error = {
-                    "error": "The image could not be analysed right now. Please try again.",
-                    "code": "IMAGE_ANALYSIS_UNAVAILABLE",
+                    "error": QUOTA_CHECK_ERROR_MESSAGE
+                    if quota_unavailable
+                    else "The image could not be analysed right now. Please try again.",
+                    "code": QUOTA_CHECK_ERROR_CODE
+                    if quota_unavailable
+                    else "IMAGE_ANALYSIS_UNAVAILABLE",
                     "retryable": True,
                 }
                 yield f"event: error\ndata: {json.dumps(error)}\n\n"
@@ -763,12 +777,14 @@ async def stream_chat_session(
 
         # Keep approved source observations separate from the selected dialogue.
         sources = attachment_context(turn.attachments)
-        if not sources and turn.prior_source:
+        prior_source_available = False
+        if not sources and turn.prior_attachments:
             try:
                 async with asyncio.timeout_at(preparation_deadline):
                     for prior_attachment in turn.prior_attachments:
                         await require_attachment_source(prior_attachment, current_user)
                 sources = turn.prior_source
+                prior_source_available = True
             except HTTPException:
                 logger.info("chat_prior_source_unavailable")
         routing_sources = sources
@@ -780,6 +796,10 @@ async def stream_chat_session(
             )
 
         # 3b. Intent & Complexity Classification (Fast Path vs. Complex Path)
+        private_source = bool(
+            turn.attachments or turn.private_history or payload.document_id or payload.course_code
+        )
+        private_web_blocked = private_source and not settings.provider_privacy_allowed("tavily")
         model_started = True
         routing_timeout = asyncio.timeout_at(preparation_deadline)
         async with routing_timeout, async_phase("routing"):
@@ -790,10 +810,11 @@ async def stream_chat_session(
                 course_code=payload.course_code,
                 user_enable_rag=payload.enable_rag,
                 user_enable_tools=payload.enable_tools,
-                has_attachments=bool(turn.attachments or sources),
+                has_attachments=bool(turn.attachments or prior_source_available),
                 action_mode=payload.action_mode,
                 on_retry=recovering,
                 source_observations=routing_sources,
+                private_web_blocked=private_web_blocked,
                 request_deadline=preparation_deadline,
                 request_time=request_time,
             )
@@ -808,8 +829,12 @@ async def stream_chat_session(
                 routing_latency_ms=classification.routing_latency_ms,
             )
             error = {
-                "error": "I couldn't complete that response. Please try again in a moment.",
-                "code": "AI_ROUTING_UNAVAILABLE",
+                "error": QUOTA_CHECK_ERROR_MESSAGE
+                if classification.quota_check_unavailable
+                else "I couldn't complete that response. Please try again in a moment.",
+                "code": QUOTA_CHECK_ERROR_CODE
+                if classification.quota_check_unavailable
+                else "AI_ROUTING_UNAVAILABLE",
                 "retryable": True,
             }
             yield f"event: error\ndata: {json.dumps(error)}\n\n"
@@ -893,12 +918,11 @@ async def stream_chat_session(
         citations: list[CitationItem] = []
         web_context: str | None = None
         web_citations: list[CitationItem] = []
-        private_source = bool(
-            turn.attachments or turn.private_history or payload.document_id or payload.course_code
-        )
         web_enabled = (
             payload.enable_tools
             and governance_policy.web_search_enabled
+            and not classification.clock_only
+            and not classification.image_origin_only
             and not (bound_document or payload.document_id)
         )
         dynamic_web = web_enabled and (
@@ -908,9 +932,7 @@ async def stream_chat_session(
         prior_image_ids = frozenset(
             str(row["id"])
             for row in turn.prior_attachments
-            if sources == turn.prior_source
-            and sources
-            and row.get("content_type") in {"image/png", "image/jpeg"}
+            if prior_source_available and row.get("content_type") in {"image/png", "image/jpeg"}
         )
         evidence_tools = frozenset(
             name
@@ -925,13 +947,14 @@ async def stream_chat_session(
             )
             if allowed
         )
+        unavailable_verification = None
         if classification.requires_web:
             if not web_enabled:
                 web_result = WebSearchResponse(
                     status="tools_disabled",
                     message="Web search is disabled for this message. Enable tools to verify current information.",
                 )
-            elif private_source and not settings.provider_privacy_allowed("tavily"):
+            elif private_web_blocked:
                 web_result = WebSearchResponse(status="privacy_blocked")
             else:
                 if update := progress.emit("searching_sources"):
@@ -951,7 +974,18 @@ async def stream_chat_session(
                 web_result = WebSearchResponse(status="empty")
             log_web_lookup(web_result, stage="initial")
             if web_result.status != "success":
-                if not (sources or classification.requires_rag):
+                if (
+                    (turn.attachments or turn.private_history)
+                    and classification.search_scope == "general"
+                    and not classification.requires_rag
+                    and not classification.presentation
+                    and classification.intent != IntentType.SKILL_GENERATION
+                    and not selected_action
+                ):
+                    unavailable_verification = attachment_verification_unavailable(
+                        web_result, request_time if classification.uses_request_date else None
+                    )
+                elif not (sources or classification.requires_rag):
                     error = search_error(web_result)
                     yield f"event: error\ndata: {json.dumps(error)}\n\n"
                     yield 'event: done\ndata: {"full_text":"","citations_count":0}\n\n'
@@ -962,7 +996,10 @@ async def stream_chat_session(
                     "Explain what remains unresolved and use only the other evidence available."
                 )
             else:
-                web_context, web_citations = external_context(web_result)
+                web_context, web_citations = external_context(
+                    web_result,
+                    snippet_chars=1000 if classification.search_scope == "general" else 2400,
+                )
         if classification.requires_rag:
             if update := progress.emit("checking_materials"):
                 yield update
@@ -1042,8 +1079,10 @@ async def stream_chat_session(
                 has_web_sources=any(item.source_type == "web" for item in citations),
             )
             + f"\n\nRequest time: {request_time.isoformat()} ({settings.AI_REQUEST_TIMEZONE}). "
-            "Use this as today's date when interpreting event dates and dates printed on attachments.\n"
-            + sources
+            "Use this as today's date when interpreting event dates and dates printed on attachments. "
+            "It takes precedence over dates asserted by the user, earlier replies and search results. "
+            "Keep the verification on the original subject when the user corrects today's date. "
+            "Use the request clock directly for date comparisons.\n" + sources
         )
         if governance_policy.system_prompt:
             system_prompt += (
@@ -1095,9 +1134,10 @@ async def stream_chat_session(
                 "details, including the printed date. Ask for clarification only when the needed "
                 "detail is missing or unreadable. Follow the student's latest goal, including corrections. "
                 "Distinguish what the attachment claims, what its numbers let you calculate, and "
-                "what an independent passage corroborates. Use only visible branding, interface "
-                "elements or attribution to identify a platform. A publisher name cannot establish "
-                "the posting platform. If the available image evidence is inconclusive, say so."
+                "what an independent passage corroborates. For an origin question, name any legible "
+                "publisher and use visible platform branding, interface elements or posting attribution "
+                "to identify the platform. Reinspect an available image if needed. Say when the "
+                "posting platform cannot be determined. Do not list possible platforms based on layout."
             )
             if private_source and not dynamic_web:
                 system_prompt += (
@@ -1123,6 +1163,9 @@ async def stream_chat_session(
                 yield update
 
         async def response_events() -> AsyncGenerator[tuple[str, Any, str], None]:
+            if unavailable_verification is not None:
+                yield "text_chunk", {"token": unavailable_verification}, "server"
+                return
             if classification.direct_answer is not None:
                 # Reuse the route-or-answer completion, never generate a second simple reply.
                 parser = ThinkingStreamParser()
@@ -1152,6 +1195,11 @@ async def stream_chat_session(
                     university_id=university_id,
                     document_id=payload.document_id,
                     enable_tools=classification.requires_tools
+                    and (
+                        not classification.requires_web
+                        or artifact_request
+                        or classification.clinical_risk
+                    )
                     or (payload.enable_tools and classification.intent == IntentType.UNCERTAIN),
                     role=current_user.role,
                     levels=[current_user.current_level] if current_user.current_level else None,
@@ -1344,6 +1392,8 @@ async def stream_chat_session(
 
         is_safe_output, sanitized_output = policy_guard.check_output_safety(clean_visible)
         full_response_text = sanitized_output
+        if classification.requires_web or any(item.source_type == "web" for item in citations):
+            full_response_text = resolve_web_links(full_response_text, citations)
         if not full_response_text.strip() and not persisted_parts["artifacts"]:
             logger.warning("chat_empty_response")
             yield 'event: error\ndata: {"code":"EMPTY_RESPONSE","retryable":true}\n\n'

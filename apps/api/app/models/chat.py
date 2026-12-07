@@ -79,6 +79,9 @@ class QueryClassification(BaseModel):
     requires_web: bool = False
     search_scope: SearchScope = "biomedical"
     current_information: bool = False
+    uses_request_date: bool = False
+    clock_only: bool = False
+    image_origin_only: bool = False
     public_search_query: bool = False
     clinical_risk: bool = False
     confidence: float = Field(ge=0.0, le=1.0, description="Classification confidence score")
@@ -97,6 +100,7 @@ class QueryClassification(BaseModel):
     routing_completion_tokens: int = Field(default=0, ge=0)
     routing_usage_source: Literal["estimated", "reported"] = "estimated"
     routing_source: Literal["model", "server_context", "fallback"] = "fallback"
+    quota_check_unavailable: bool = False
     public_progress: list[PublicProgressLabel] = Field(default_factory=list, max_length=8)
     response_mode: Literal["brief", "extended"] = "brief"
 
@@ -112,6 +116,9 @@ class SemanticDecision(BaseModel):
     clinical_risk: bool
     search_scope: SearchScope
     current_information: bool
+    attachment_goal: Literal["none", "read_or_calculate", "verify_claims", "identify_origin"]
+    uses_request_date: bool
+    clock_only: bool
     public_search_query: bool
     confidence: float = Field(ge=0, le=1, allow_inf_nan=False)
     answer: str = Field(max_length=4000)
@@ -136,9 +143,16 @@ class SemanticDecision(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def legacy_progress_default(cls, value: object) -> object:
+    def legacy_metadata_defaults(cls, value: object) -> object:
         if isinstance(value, dict):
-            return {"public_progress": [], "response_mode": "brief", **value}
+            return {
+                "public_progress": [],
+                "response_mode": "brief",
+                "attachment_goal": "none",
+                "uses_request_date": False,
+                "clock_only": False,
+                **value,
+            }
         return value
 
 

@@ -197,6 +197,12 @@ async def test_long_reset_or_store_failure_does_not_wait_forever(
     sleep.assert_not_awaited()
     assert events[-1][0] == "error"
     assert turn.await_count == (1 if reason == "capacity_store_unavailable" else 2)
+    if reason == "capacity_store_unavailable":
+        assert events[-1][1] == {
+            "code": "AI_QUOTA_CHECK_UNAVAILABLE",
+            "error": "Usage checks are temporarily unavailable. Try again in a moment.",
+            "retryable": True,
+        }
 
 
 async def test_repeated_capacity_denials_are_bounded(engine, monkeypatch):
@@ -392,7 +398,7 @@ async def test_groq_private_failures_can_reach_google(engine, monkeypatch):
         ("provider_unavailable", "503"),
         ("provider_rate_limit", "AI_CAPACITY_UNAVAILABLE"),
         ("provider_capacity", "AI_CAPACITY_UNAVAILABLE"),
-        ("capacity_store_unavailable", "503"),
+        ("capacity_store_unavailable", "AI_QUOTA_CHECK_UNAVAILABLE"),
         ("request_exceeds_budget", "REQUEST_BUDGET_EXCEEDED"),
     ],
 )

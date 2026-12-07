@@ -202,7 +202,7 @@ async function setup(page) {
           window.__auditFailNext = false;
           if (fail) {
             run.status = "error";
-            run.error_code = "TIMEOUT";
+            run.error_code = typeof fail === "string" ? fail : "TIMEOUT";
             run.content = "";
             question.attachment_metadata = {
               ...question.attachment_metadata,
@@ -228,7 +228,7 @@ async function setup(page) {
               if (fail) {
                 controller.enqueue(
                   new TextEncoder().encode(
-                    frame("error", { code: "TIMEOUT", retryable: true, request_id: run.request_id })
+                    frame("error", { code: run.error_code, retryable: true, request_id: run.request_id })
                   )
                 );
                 controller.close();
@@ -512,18 +512,22 @@ test("lost response connection recovers partial output without replaying inferen
   await expect(page.getByText("Finished synthetic answer", { exact: true })).toBeVisible();
   expect(await page.evaluate(() => window.__auditState.posts.length)).toBe(1);
 });
-test("a saved failed question restores its Retry action after reload", async ({ page }) => {
+test("a quota check timeout restores its Retry action after reload", async ({ page }) => {
   await setup(page);
   await page.goto(`/app/chat?session=${a}`, { waitUntil: "domcontentloaded" });
   await page.evaluate(() => {
-    window.__auditFailNext = true;
+    window.__auditFailNext = "AI_QUOTA_CHECK_UNAVAILABLE";
   });
   await page
     .getByRole("textbox", { name: "Study question", exact: true })
     .fill("Synthetic recoverable question");
   await page.getByRole("button", { name: "Send message", exact: true }).click();
-  await expect(page.locator(".study-chat-error-row")).toBeVisible();
+  const notice = page.getByText("Usage checks are temporarily unavailable. Try again in a moment.", {
+    exact: true,
+  });
+  await expect(notice).toBeVisible();
   await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(notice).toBeVisible();
   await page.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(page.getByText("Partial synthetic answer", { exact: true })).toBeVisible();
   const state = await page.evaluate(() => window.__auditState);

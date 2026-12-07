@@ -11,7 +11,7 @@ from app.core.config import settings
 from app.core.database import get_db_connection
 from app.core.dependencies import UserContext
 from app.core.ids import uuid7
-from app.engines.message_context import resolve_message_context
+from app.engines.message_context import resolve_message_context, saved_message_context
 from app.engines.reader_snips import validate_study_attachments
 from app.models.chat import ChatMessageContext, CitationItem, StreamChatRequest
 from app.models.reader import ReaderSnipOrigin
@@ -38,9 +38,21 @@ def active_path(rows: list[dict[str, Any]], head: str | None) -> list[dict[str, 
     return list(reversed(path))
 
 
+def has_upload(row: dict[str, Any]) -> bool:
+    metadata = row.get("image_metadata") or {}
+    if isinstance(metadata, str):
+        metadata = json.loads(metadata)
+    return isinstance(metadata, dict) and bool(
+        metadata.get("attachment_ids") or metadata.get("attachments")
+    )
+
+
 def contains_private_sources(path: list[dict[str, Any]]) -> bool:
     for row in path:
-        if row.get("extracted_image_text"):
+        if row.get("extracted_image_text") or has_upload(row):
+            return True
+        selection = saved_message_context(row.get("image_metadata"))
+        if selection and selection.library_document:
             return True
         citations = row.get("citations")
         if isinstance(citations, str):
@@ -153,6 +165,7 @@ async def prepare_turn(session_id: str, payload: StreamChatRequest, user: UserCo
                         "This question already has a saved answer. Reopen the conversation to view it.",
                     )
             parent = payload.parent_message_id
+            pending_upload = None
             prompt = payload.message
             user_message_id = str(uuid7())
             attachment_ids = payload.attachment_ids
@@ -185,26 +198,32 @@ async def prepare_turn(session_id: str, payload: StreamChatRequest, user: UserCo
                         if original.get("parent_message_id")
                         else None
                     )
-            elif parent is None:
+            else:
                 selected = [row for row in rows if row["is_active_branch"]]
                 if selected:
                     last = selected[-1]
-                    # An unanswered question remains recoverable, but a new question
-                    # follows its last assistant ancestor rather than a missing reply.
-                    parent = (
-                        str(last["id"])
-                        if str(last["role"]) == "assistant"
-                        else (
-                            str(last["parent_message_id"])
-                            if last.get("parent_message_id")
-                            else None
-                        )
-                    )
+                    unanswered = []
+                    for row in reversed(active_path(rows, str(last["id"]))):
+                        if row["role"] == "assistant":
+                            fallback_parent = str(row["id"])
+                            break
+                        unanswered.append(row)
+                    else:
+                        fallback_parent = None
+                    # Keep an unanswered upload in context when the next message
+                    # follows the current branch. Other branch selections stay explicit.
+                    if parent in (None, fallback_parent) and any(
+                        has_upload(row) for row in unanswered
+                    ):
+                        pending_upload = str(last["id"])
+                        parent = pending_upload
+                    elif parent is None:
+                        parent = fallback_parent
             if parent is not None:
                 parent_row = by_id.get(parent)
                 if parent_row is None:
                     raise HTTPException(404, "Parent message not found.")
-                if str(parent_row["role"]) != "assistant":
+                if parent_row["role"] != "assistant" and parent != pending_upload and not target:
                     raise HTTPException(422, "A question must follow an assistant response.")
             path = active_path(rows, parent)
             context = await resolve_message_context(
@@ -242,9 +261,7 @@ async def prepare_turn(session_id: str, payload: StreamChatRequest, user: UserCo
             # from the dialogue. Revalidate its original attachments before use.
             prior_source = ""
             prior_attachments: list[dict[str, Any]] = []
-            prior_with_source = next(
-                (row for row in reversed(path[-30:]) if row.get("extracted_image_text")), None
-            )
+            prior_with_source = next((row for row in reversed(path[-30:]) if has_upload(row)), None)
             if prior_with_source and not attachments:
                 metadata = prior_with_source.get("image_metadata") or {}
                 if isinstance(metadata, str):
@@ -264,8 +281,10 @@ async def prepare_turn(session_id: str, payload: StreamChatRequest, user: UserCo
                         )
                     ]
                     if len(prior_attachments) == len(source_ids):
-                        prior_source = prior_with_source["extracted_image_text"][:2400]
-            private_history = contains_private_sources(path)
+                        prior_source = (prior_with_source.get("extracted_image_text") or "")[:2400]
+            # Images whose analysis failed may have metadata but no extracted text.
+            # Keep the public-query exception closed for this chat even on another branch.
+            private_history = contains_private_sources(rows)
             await conn.execute(
                 "UPDATE public.chat_sessions SET active_run_id=$2, active_run_started_at=now(), archived_at=NULL WHERE id=$1",
                 identifier(session_id),

@@ -283,8 +283,9 @@ class VisionAnalysisEngine:
                 "Give the next assistant compact observations that help answer the request. "
                 "For text or screenshots preserve the relevant claims, exact wording, names, dates "
                 "and figures when legible. For diagrams preserve labels, axes, units and values. "
-                "Preserve visible logos, watermarks, handles or interface controls relevant to "
-                "attribution, and distinguish a visible publisher from a posting platform. "
+                "For a chart or post, preserve a legible printed date and publisher in one short "
+                "line even if the immediate question is about the content. Separately record any "
+                "visible platform logo, handle, URL or interface cues. "
                 "Clearly label uncertain or unreadable portions. Distinguish what the image claims "
                 "from what is actually verified. Do not answer from outside knowledge or infer "
                 "private details. Omit unrelated sections and repeated prose."
@@ -371,6 +372,8 @@ class VisionAnalysisEngine:
                 analysis_text = None
                 logger.warning("vision_provider_failed", provider=provider, **error_fields(exc))
                 if isinstance(exc, CapacityDeferred) and exc.reason == "capacity_store_unavailable":
+                    if extract_evidence:
+                        raise
                     break
 
         # Tier 4: Deterministic Fallback

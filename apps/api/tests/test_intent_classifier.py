@@ -9,7 +9,7 @@ import pytest
 from app.core.config import settings
 from app.engines import intent_classifier as routing
 from app.engines.intent_classifier import IntentClassifier
-from app.models.chat import RouteType
+from app.models.chat import RouteType, SemanticDecision
 
 
 def decision(**changes: object) -> str:
@@ -33,6 +33,14 @@ def decision(**changes: object) -> str:
     if "requires_rag" in result:
         result["evidence_source"] = "course" if result.pop("requires_rag") else "none"
     return json.dumps(result)
+
+
+def test_strict_provider_schema_requires_all_fields_with_legacy_parsing_defaults() -> None:
+    schema = SemanticDecision.model_json_schema()
+    assert set(schema["required"]) == set(schema["properties"])
+    assert schema["additionalProperties"] is False
+    parsed = SemanticDecision.model_validate_json(decision())
+    assert not parsed.clock_only and not parsed.uses_request_date
 
 
 @pytest.fixture
@@ -309,6 +317,7 @@ async def test_open_material_does_not_force_greetings_or_general_questions_into_
         "document": bool(context.get("document_id")),
         "course": bool(context.get("course_code")),
         "attachments": bool(context.get("has_attachments")),
+        "private_web_blocked": False,
     }
 
 

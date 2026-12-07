@@ -26,7 +26,12 @@ from app.engines.presentation_completion import (
     merge_presentation_sources,
     presentation_confirmation,
 )
-from app.engines.provider_capacity import CapacityDeferred, estimate_input_tokens
+from app.engines.provider_capacity import (
+    QUOTA_CHECK_ERROR_CODE,
+    QUOTA_CHECK_ERROR_MESSAGE,
+    CapacityDeferred,
+    estimate_input_tokens,
+)
 from app.engines.recovery import retry_transient, transient
 from app.engines.skills import SKILL_TOOL_DEFINITIONS, skill_engine
 from app.engines.thinking import ThinkingStreamParser  # [CHAT FIX]  # [CHAT FIX 2]
@@ -495,19 +500,24 @@ class MultiTierLlmEngine:
             logger.warning(  # [CHAT FIX 2]
                 "chat_stream_failed_after_start",  # [CHAT FIX 2]
                 model=attempt_state["model"],  # [CHAT FIX 2]
+                provider=attempt_state.get("provider"),
+                phase="answer_generation",
                 **error_fields(exc),
                 code=code,  # [CHAT FIX 2]
             )  # [CHAT FIX 2]
             yield (  # [CHAT FIX 2]
                 "error",  # [CHAT FIX 2]
                 {  # [CHAT FIX 2]
-                    "error": "The response was interrupted. Try again.",
+                    "error": QUOTA_CHECK_ERROR_MESSAGE
+                    if code == QUOTA_CHECK_ERROR_CODE
+                    else "The response was interrupted. Try again.",
                     "code": code,  # [CHAT FIX 2]
                     "retryable": code  # [CHAT FIX 2]
                     in {
                         "TIMEOUT",
                         "OUTPUT_TRUNCATED",
                         "PROVIDER_ERROR",
+                        QUOTA_CHECK_ERROR_CODE,
                         "429",
                         "500",
                         "502",
@@ -520,6 +530,8 @@ class MultiTierLlmEngine:
 
     @staticmethod  # [CHAT FIX 2]
     def _stream_error_code(exc: Exception) -> str:  # [CHAT FIX 2]
+        if isinstance(exc, CapacityDeferred) and exc.reason == "capacity_store_unavailable":
+            return QUOTA_CHECK_ERROR_CODE
         if isinstance(exc, CapacityDeferred) and exc.reason == "request_exceeds_budget":
             return "REQUEST_BUDGET_EXCEEDED"
         if isinstance(exc, CapacityDeferred) and exc.reason in {
@@ -949,6 +961,7 @@ class MultiTierLlmEngine:
                         )
                         continue
                     active_provider, active_model = provider, model
+                    attempt_state["provider"] = provider
                     messages = self._build_provider_messages(
                         system_prompt,
                         user_message,
@@ -1120,10 +1133,20 @@ class MultiTierLlmEngine:
                         (item for item in reversed(failure_codes) if item not in static_codes),
                         failure_codes[-1] if failure_codes else "PROVIDER_ERROR",
                     )
+                    logger.warning(
+                        "chat_generation_unavailable",
+                        phase="answer_generation",
+                        turn=turn + 1,
+                        code=code,
+                        failure_count=len(failure_codes),
+                        capacity_store_unavailable=store_unavailable,
+                    )
                     yield (  # [CHAT FIX]
                         "error",  # [CHAT FIX]
                         {  # [CHAT FIX]
-                            "error": "I couldn't complete that response. Please try again in a moment.",
+                            "error": QUOTA_CHECK_ERROR_MESSAGE
+                            if code == QUOTA_CHECK_ERROR_CODE
+                            else "I couldn't complete that response. Please try again in a moment.",
                             "code": code,
                             "retryable": code not in static_codes,
                         },  # [CHAT FIX]

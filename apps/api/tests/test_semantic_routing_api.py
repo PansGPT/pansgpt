@@ -1,6 +1,8 @@
 """Real semantic routing boundary with synthetic provider output and tenant storage."""
 
+import asyncio
 import json
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -8,6 +10,7 @@ from httpx import AsyncClient
 
 from app.core.config import settings
 from app.engines import intent_classifier as routing
+from app.engines import provider_capacity, routing_provider
 from app.engines.intent_classifier import IntentClassifier
 from app.routers import chat
 from tests.conftest import TenantTestState
@@ -23,6 +26,43 @@ def semantic_router(monkeypatch: pytest.MonkeyPatch, output: str) -> AsyncMock:
     engine = IntentClassifier()
     monkeypatch.setattr(chat.intent_classifier, "classify", engine.classify)
     return completion
+
+
+async def test_quota_check_timeout_reports_retryable_error_without_dispatch_or_charge(
+    client: AsyncClient, tenant_state: TenantTestState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    semantic_router(monkeypatch, "unused")
+    monkeypatch.setattr(routing, "routing_completion", routing_provider.routing_completion)
+    monkeypatch.setattr(settings, "AI_CAPACITY_ENABLED", True)
+    monkeypatch.setattr(provider_capacity, "ADMISSION_ATTEMPT_TIMEOUT_S", 0.02)
+    monkeypatch.setattr(provider_capacity, "ADMISSION_TIMEOUT_S", 0.5)
+
+    async def stalled_quota_check(*args: object) -> None:
+        await asyncio.Event().wait()
+
+    quota = AsyncMock(side_effect=stalled_quota_check)
+    monkeypatch.setattr(provider_capacity, "redis_client", lambda: SimpleNamespace(eval=quota))
+    provider = AsyncMock()
+    monkeypatch.setattr(routing_provider, "_routing_completion", provider)
+    finish = AsyncMock()
+    monkeypatch.setattr(chat, "_finish_chat_credit", finish)
+    response = await client.post(
+        "/api/v1/ai/chat/sessions/018f3a30-0001-7000-8000-000000000001/stream",
+        json={"message": "Check the reported market close", "enable_tools": True},
+    )
+
+    assert response.status_code == 200
+    assert '"code": "AI_QUOTA_CHECK_UNAVAILABLE"' in response.text
+    assert "Usage checks are temporarily unavailable. Try again in a moment." in response.text
+    error = json.loads(response.text.split("event: error\ndata: ", 1)[1].splitlines()[0])
+    done = json.loads(response.text.split("event: done\ndata: ", 1)[1].splitlines()[0])
+    assert error["retryable"] is True and done["full_text"] == ""
+    assert quota.await_count == 2 and quota.await_args_list[0] == quota.await_args_list[1]
+    provider.assert_not_awaited()
+    tenant_state.ai.assert_not_called()
+    tenant_state.retrieval.assert_not_awaited()
+    finish.assert_awaited_once()
+    assert finish.call_args.kwargs["refund"] is True
 
 
 async def test_routing_failover_uses_thinking_recovery_and_saves_one_exchange(

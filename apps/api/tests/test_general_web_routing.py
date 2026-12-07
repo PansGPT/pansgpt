@@ -1,13 +1,17 @@
 """General current facts use real web contracts, never unrelated course evidence."""
 
 import json
+from collections.abc import AsyncIterator
+from datetime import datetime
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
 
 from app.core.config import settings
+from app.engines.web_grounding import citation_target
 from app.engines.web_search import BIOMEDICAL_AUTHORITY_DOMAINS, WebSearchEngine
 from app.routers import chat
 from tests.conftest import TenantTestState
@@ -18,6 +22,16 @@ REFERENCE = {
     "title": "Synthetic match report",
     "url": "https://example.test/match",
     "content": "A synthetic dated match report used only by offline tests.",
+}
+DEBUT_FORECAST = {
+    "title": "Meridian Transit expects to list next week",
+    "url": "https://example.test/meridian/forecast",
+    "content": "On May 1, Meridian Transit said it expected to be admitted on May 8 at ₦40.",
+}
+DEBUT_REPORT = {
+    "title": "Exchange confirms admission of Meridian Transit",
+    "url": "https://example.test/meridian/confirmed#results",
+    "content": "The exchange admitted Meridian Transit on May 8 at ₦42 per share.",
 }
 
 
@@ -63,6 +77,112 @@ async def test_current_general_question_searches_web_without_rag_and_keeps_only_
     assert "CRITICAL CLINICAL SAFETY RULES" not in args["system_prompt"]
     sent = json.loads(completion.call_args.args[4])
     assert sent["request_timezone"] == "Africa/Lagos" and "+01:00" in sent["request_datetime"]
+
+
+async def test_date_comparison_uses_lagos_request_clock_and_skips_calendar_search(
+    client: httpx.AsyncClient, tenant_state: TenantTestState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime.fromisoformat("2026-12-06T00:05:00+01:00")
+    monkeypatch.setattr(chat, "request_datetime", lambda: now)
+    route = semantic_router(
+        monkeypatch,
+        web_decision(clock_only=True, retrieval_query=None, answer=""),
+    )
+    web = AsyncMock()
+    monkeypatch.setattr(chat.web_search_engine, "search", web)
+    response = await client.post(
+        "/api/v1/ai/chat/sessions/018f3a30-0001-7000-8000-000000000001/stream",
+        json={
+            "message": "Today is December 5. Has December 3 passed in Lagos?",
+            "enable_tools": True,
+        },
+    )
+    assert response.status_code == 200 and '"code": "WEB_SEARCH_' not in response.text
+    assert now.isoformat() in json.loads(route.call_args.args[4])["request_datetime"]
+    args = tenant_state.ai.call_args.kwargs
+    assert now.isoformat() in args["system_prompt"]
+    assert "web_search" not in args["evidence_tools"]
+    web.assert_not_awaited()
+
+
+async def test_final_public_fact_check_uses_exact_retrieved_link_and_leaves_unknown_claim_open(
+    client: httpx.AsyncClient, tenant_state: TenantTestState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    query = "Example Company Dec 2026 trading debut close market capitalization"
+    semantic_router(monkeypatch, web_decision(retrieval_query=query, current_information=False))
+    source_url = REFERENCE["url"] + "?v=1#close"
+    web = AsyncMock(
+        return_value={"status": "success", "results": [{**REFERENCE, "url": source_url}]}
+    )
+    monkeypatch.setattr(chat.web_search_engine, "search", web)
+
+    async def answer(**kwargs: Any) -> AsyncIterator[tuple[str, dict[str, str], str]]:
+        assert citation_target(source_url) in kwargs["system_prompt"]
+        yield (
+            "text_chunk",
+            {
+                "token": f"The close is supported [exchange report]({citation_target(source_url)}). "
+                f"The turnover remains unverified. [Other page]({REFERENCE['url']})."
+            },
+            "google",
+        )
+
+    tenant_state.ai.side_effect = answer
+    response = await client.post(
+        "/api/v1/ai/chat/sessions/018f3a30-0001-7000-8000-000000000001/stream",
+        json={"message": "Can you confirm these trading debut figures?"},
+    )
+    done = json.loads(response.text.rsplit("event: done\ndata: ", 1)[-1].splitlines()[0])
+    assert f"[exchange report]({source_url})" in done["full_text"]
+    assert "turnover remains unverified" in done["full_text"]
+    assert REFERENCE["url"] + ")." not in done["full_text"]
+    assert "pansgpt-source:" not in done["full_text"]
+    assert web.call_args.kwargs["query"] == query
+
+
+@pytest.mark.parametrize("completion_report", [False, True])
+async def test_completed_listing_citation_requires_a_completion_passage(
+    client: httpx.AsyncClient,
+    tenant_state: TenantTestState,
+    monkeypatch: pytest.MonkeyPatch,
+    completion_report: bool,
+) -> None:
+    semantic_router(
+        monkeypatch,
+        web_decision(
+            retrieval_query="Meridian Transit exchange actual listing May 8",
+            current_information=False,
+        ),
+    )
+    results = [DEBUT_FORECAST, DEBUT_REPORT] if completion_report else [DEBUT_FORECAST]
+    search = AsyncMock(return_value={"status": "success", "results": results})
+    monkeypatch.setattr(chat.web_search_engine, "search", search)
+
+    async def answer(**kwargs: Any) -> AsyncIterator[tuple[str, dict[str, str], str]]:
+        prompt = kwargs["system_prompt"]
+        assert "forecast or anticipation does not establish that it occurred" in prompt
+        assert DEBUT_FORECAST["content"] in prompt
+        assert (DEBUT_REPORT["content"] in prompt) is completion_report
+        token = (
+            f"The exchange admitted Meridian Transit at ₦42 【{citation_target(DEBUT_REPORT['url'])}】."
+            if completion_report
+            else "The report described a planned admission at ₦40. The completed listing remains unverified."
+        )
+        yield "text_chunk", {"token": token}, "google"
+
+    tenant_state.ai.side_effect = answer
+    response = await client.post(
+        "/api/v1/ai/chat/sessions/018f3a30-0001-7000-8000-000000000001/stream",
+        json={"message": "Did Meridian Transit actually list at ₦40 on May 8?"},
+    )
+    done = json.loads(response.text.rsplit("event: done\ndata: ", 1)[-1].splitlines()[0])[
+        "full_text"
+    ]
+    assert DEBUT_FORECAST["url"] not in done
+    if completion_report:
+        assert "₦42" in done and f"[{DEBUT_REPORT['title']}]({DEBUT_REPORT['url']})" in done
+    else:
+        assert "completed listing remains unverified" in done
 
 
 @pytest.mark.parametrize(
